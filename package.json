@@ -25,7 +25,7 @@
     "build": "pnpm -r build",
     "build:web": "pnpm --filter web build",
     "build:server": "pnpm --filter server build",
-    "test": "pnpm -r test",
+    "test": "pnpm -r test --run",
     "test:web": "pnpm --filter web test",
     "test:server": "pnpm --filter server test",
     "lint": "oxlint && oxfmt --check",
@@ -38,22 +38,22 @@
     "commit": "cz"
   },
   "devDependencies": {
-    "@commitlint/cli": "^19.0.0",
-    "@commitlint/config-conventional": "^19.0.0",
+    "@commitlint/cli": "^19.8.1",
+    "@commitlint/config-conventional": "^19.8.1",
     "@fdhl/oxlint-config": "catalog:",
     "@loreo/config": "workspace:*",
-    "commitizen": "^4.3.1",
+    "commitizen": "^4.3.2",
     "cz-conventional-changelog": "^3.3.0",
-    "husky": "^9.0.0",
-    "lint-staged": "^15.0.0",
+    "husky": "^9.1.7",
+    "lint-staged": "^15.5.2",
     "oxfmt": "^0.42.0",
-    "oxlint": "^1.57.0",
-    "tsx": "^4.21.0"
+    "oxlint": "^1.90.0",
+    "tsx": "^4.23.15"
   },
   "config": {
     "commitizen": {
       "path": "cz-conventional-changelog"
     }
   },
-  "packageManager": "pnpm@10.28.0"
+  "packageManager": "pnpm@12.29.0"
 }
