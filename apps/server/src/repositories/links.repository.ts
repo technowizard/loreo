@@ -1,4 +1,18 @@
-import { and, asc, desc, eq, gt, gte, ilike, inArray, isNotNull, lt, or, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  exists,
+  gt,
+  gte,
+  ilike,
+  inArray,
+  isNotNull,
+  lt,
+  or,
+  sql
+} from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import type * as schema from '@/db/schemas/index.js';
@@ -668,69 +682,37 @@ export function createDrizzleLinksAdapter(db: DrizzleClient): LinksRepository {
         else if (filters?.readLength === 'long')
           whereClauses.push(gte(linksTable.readingTime, 10) as ReturnType<typeof eq>);
 
+        // Membership stays in SQL: loading matching IDs first grows with the whole library
         if (filters?.hasHighlights) {
-          const ids = await db
-            .select({ linkId: highlightsTable.linkId })
-            .from(highlightsTable)
-            .where(eq(highlightsTable.userId, userId));
-          if (ids.length === 0) return { items: [], hasMore: false, nextCursor: undefined };
-          const unique = [...new Set(ids.map((r) => r.linkId))];
-          whereClauses.push(inArray(linksTable.id, unique) as ReturnType<typeof eq>);
+          whereClauses.push(
+            exists(
+              db
+                .select({ match: sql`1` })
+                .from(highlightsTable)
+                .where(
+                  and(eq(highlightsTable.linkId, linksTable.id), eq(highlightsTable.userId, userId))
+                )
+            ) as ReturnType<typeof eq>
+          );
         }
 
-        if (filters?.tagGroups && filters?.tagNames) {
-          const tagIdRows = await db
-            .select({ id: tagsTable.id })
-            .from(tagsTable)
-            .where(
-              and(
-                eq(tagsTable.userId, userId),
-                eq(tagsTable.name, filters.tagNames),
-                eq(tagsTable.groupId, filters.tagGroups)
-              )
-            );
-          if (tagIdRows.length === 0) return { items: [], hasMore: false, nextCursor: undefined };
-          const linkIdRows = await db
-            .select({ linkId: linkTagsTable.linkId })
-            .from(linkTagsTable)
-            .where(
-              and(
-                inArray(
-                  linkTagsTable.tagId,
-                  tagIdRows.map((t) => t.id)
-                ),
-                eq(linkTagsTable.userId, userId)
-              )
-            );
-          if (linkIdRows.length === 0) return { items: [], hasMore: false, nextCursor: undefined };
+        // A tag name only narrows a group filter; on its own it is not applied
+        if (filters?.tagGroups) {
           whereClauses.push(
-            inArray(linksTable.id, [...new Set(linkIdRows.map((r) => r.linkId))]) as ReturnType<
-              typeof eq
-            >
-          );
-        } else if (filters?.tagGroups) {
-          const tagIdsRows = await db
-            .select({ id: tagsTable.id })
-            .from(tagsTable)
-            .where(and(eq(tagsTable.userId, userId), eq(tagsTable.groupId, filters.tagGroups)));
-          if (tagIdsRows.length === 0) return { items: [], hasMore: false, nextCursor: undefined };
-          const linkIdRows = await db
-            .select({ link_id: linkTagsTable.linkId })
-            .from(linkTagsTable)
-            .where(
-              and(
-                inArray(
-                  linkTagsTable.tagId,
-                  tagIdsRows.map((t) => t.id)
-                ),
-                eq(linkTagsTable.userId, userId)
-              )
-            );
-          if (linkIdRows.length === 0) return { items: [], hasMore: false, nextCursor: undefined };
-          whereClauses.push(
-            inArray(
-              linksTable.id,
-              linkIdRows.map((r) => r.link_id)
+            exists(
+              db
+                .select({ match: sql`1` })
+                .from(linkTagsTable)
+                .innerJoin(tagsTable, eq(linkTagsTable.tagId, tagsTable.id))
+                .where(
+                  and(
+                    eq(linkTagsTable.linkId, linksTable.id),
+                    eq(linkTagsTable.userId, userId),
+                    eq(tagsTable.userId, userId),
+                    eq(tagsTable.groupId, filters.tagGroups),
+                    filters.tagNames ? eq(tagsTable.name, filters.tagNames) : undefined
+                  )
+                )
             ) as ReturnType<typeof eq>
           );
         }
