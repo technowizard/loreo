@@ -366,7 +366,7 @@ csvImportWorker.on('progress', (job: Job<CsvImportJobData>, progress: JobProgres
 });
 
 csvImportWorker.on('error', (error: Error) => {
-  logger.error(`[${workerName}] Error in CSV import worker: ${JSON.stringify(error)}`);
+  logger.error({ err: error }, `[${workerName}] Error in CSV import worker`);
 });
 
 if (!isDemoMode()) {

@@ -26,7 +26,7 @@ enqueueContentExtraction.on('waiting', (job: Job<ContentExtractionJobData>) => {
 });
 
 enqueueContentExtraction.on('error', (error: Error) => {
-  logger.error(`[Queue] Content extraction queue error: ${JSON.stringify(error)}`);
+  logger.error({ err: error }, '[Queue] Content extraction queue error');
 });
 
 // Lifecycle deduplication (no ttl) holds while the job for this session/link is waiting, delayed or

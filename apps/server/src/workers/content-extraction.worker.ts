@@ -472,7 +472,7 @@ contentExtractionWorker.on(
 );
 
 contentExtractionWorker.on('error', (error: Error) => {
-  logger.error(`[${workerName}] Error in content-extraction worker: ${JSON.stringify(error)}`);
+  logger.error({ err: error }, `[${workerName}] Error in content-extraction worker`);
 });
 
 if (!isDemoMode()) {
