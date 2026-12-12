@@ -65,8 +65,10 @@ function seedLink(repos: ReturnType<typeof createInMemoryRepos>) {
 async function buildClient() {
   const repos = createInMemoryRepos();
   repos.auth.findById = async (id) => (id === TEST_USER.id ? TEST_USER : null);
+  repos.auth.findActiveSessionById = async (id) =>
+    id === TEST_USER.id ? { user: TEST_USER, sessionVersion: 0 } : null;
   const link = await seedLink(repos);
-  const authCookie = `token=${await generateToken(TEST_USER.id, TEST_USER.email)}`;
+  const authCookie = `token=${await generateToken(TEST_USER.id, TEST_USER.email, 0)}`;
 
   const client = testClient(
     createTestApp(demoRouter, (app) => {
