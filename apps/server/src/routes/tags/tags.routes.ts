@@ -293,7 +293,7 @@ export const bulkDeleteTags = createRoute({
   request: {
     body: jsonContentRequired(
       z.object({
-        tagIds: z.array(z.string())
+        tagIds: z.array(z.string()).max(500)
       }),
       'Bulk delete tags'
     )
@@ -332,7 +332,7 @@ export const bulkMoveTags = createRoute({
     body: jsonContentRequired(
       z.object({
         fromGroupId: z.string().optional(),
-        tagIds: z.array(z.string()).optional(),
+        tagIds: z.array(z.string()).max(500).optional(),
         toGroupId: z.string()
       }),
       'Bulk move tags'

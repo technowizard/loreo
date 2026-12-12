@@ -78,16 +78,18 @@ function buildClient(linksRepo?: LinksRepository) {
     })
   );
 
-  return { client, seedTag: tagsAdapter.seedTag };
+  return { client, seedTag: tagsAdapter.seedTag, linksRepo: repos.links };
 }
 
 let client: ReturnType<typeof buildClient>['client'];
 let seedTag: ReturnType<typeof buildClient>['seedTag'];
+let linksRepo: ReturnType<typeof buildClient>['linksRepo'];
 
 beforeEach(() => {
   const built = buildClient();
   client = built.client;
   seedTag = built.seedTag;
+  linksRepo = built.linksRepo;
 });
 
 // Helper: create a link via the API and return its id
@@ -535,5 +537,65 @@ describe('GET /api/links pagination', () => {
     const response = await paged.links.$get({ query: { sort: 'longest', cursor } }, { headers });
 
     expect(response.status).toBe(HttpStatus.BAD_REQUEST);
+  });
+});
+
+describe('PUT /api/links/:id/tags batch limit', () => {
+  const groupId = '00000000-0000-0000-0000-000000000200';
+  const tag = { id: '00000000-0000-0000-0000-000000000100', name: 'TypeScript', groupId };
+  const batchOf = (size: number) =>
+    Array.from({ length: size }, (_, i) => ({ id: `filler-${i}`, name: `Filler ${i}`, groupId }));
+  const headers = { Cookie: authCookie };
+
+  async function createTaggedLink() {
+    const id = await createLink(uniqueUrl());
+    seedTag(tag.id, tag.groupId, tag.name);
+    await client.links[':id'].tags.$put({ param: { id }, json: { tags: [tag] } }, { headers });
+    return id;
+  }
+
+  const tagIdsOf = async (linkId: string) =>
+    (await linksRepo.getTagsForLink(linkId, TEST_USER.id)).map(({ id }) => id);
+
+  const replaceTags = (id: string, tags: Array<typeof tag>) =>
+    client.links[':id'].tags.$put({ param: { id }, json: { tags } }, { headers });
+
+  it('accepts 500 tags', async () => {
+    const id = await createTaggedLink();
+
+    const response = await replaceTags(id, [tag, ...batchOf(499)]);
+
+    expect(response.status).toBe(HttpStatus.OK);
+  });
+
+  it('rejects 501 tags without replacing the current ones', async () => {
+    const id = await createTaggedLink();
+
+    const response = await replaceTags(id, batchOf(501));
+
+    expect(response.status).toBe(HttpStatus.UNPROCESSABLE_ENTITY);
+    expect(await tagIdsOf(id)).toEqual([tag.id]);
+  });
+
+  it('rejects an invalid element without replacing the current tags', async () => {
+    const id = await createTaggedLink();
+
+    const response = await client.links[':id'].tags.$put(
+      // @ts-expect-error deliberately incomplete element
+      { param: { id }, json: { tags: [{ id: tag.id }] } },
+      { headers }
+    );
+
+    expect(response.status).toBe(HttpStatus.UNPROCESSABLE_ENTITY);
+    expect(await tagIdsOf(id)).toEqual([tag.id]);
+  });
+
+  it('still clears the tags when given an empty array', async () => {
+    const id = await createTaggedLink();
+
+    const response = await replaceTags(id, []);
+
+    expect(response.status).toBe(HttpStatus.OK);
+    expect(await tagIdsOf(id)).toEqual([]);
   });
 });
