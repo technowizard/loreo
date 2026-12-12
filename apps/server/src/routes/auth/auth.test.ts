@@ -357,6 +357,45 @@ describe('auth routes', () => {
       expect(await getUserStatus(otherToken)).toBe(HttpStatus.OK);
     });
 
+    it.each([
+      ['an empty replacement', '', ''],
+      ['a 7-character replacement', 'short77', 'short77'],
+      ['a 7-character confirmation', 'long-enough-password', 'short77']
+    ])(
+      'rejects %s before changing credentials or sessions',
+      async (_label, newPassword, confirmNewPassword) => {
+        const { token } = await registerUser(TEST_EMAIL);
+
+        const response = await changePassword(token, {
+          currentPassword: TEST_PASSWORD,
+          newPassword,
+          confirmNewPassword
+        });
+
+        expect(response.status).toBe(HttpStatus.UNPROCESSABLE_ENTITY);
+        expect(extractTokenCookie(response)).toBe('');
+        expect(await getUserStatus(token)).toBe(HttpStatus.OK);
+        expect((await login(TEST_EMAIL, TEST_PASSWORD)).status).toBe(HttpStatus.OK);
+        if (newPassword) {
+          expect((await login(TEST_EMAIL, newPassword)).status).toBe(HttpStatus.UNAUTHORIZED);
+        }
+      }
+    );
+
+    it('accepts a replacement of exactly 8 characters', async () => {
+      const { token } = await registerUser(TEST_EMAIL);
+      const eightCharacters = 'exactly8';
+
+      const response = await changePassword(token, {
+        currentPassword: TEST_PASSWORD,
+        newPassword: eightCharacters,
+        confirmNewPassword: eightCharacters
+      });
+
+      expect(response.status).toBe(HttpStatus.OK);
+      expect((await login(TEST_EMAIL, eightCharacters)).status).toBe(HttpStatus.OK);
+    });
+
     it('rejects unauthenticated changes', async () => {
       const response = await client.auth['change-password'].$post({
         json: {
