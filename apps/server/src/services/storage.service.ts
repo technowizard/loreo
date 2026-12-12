@@ -12,10 +12,14 @@ import {
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 import { fetchWithValidatedRedirects, rotatedUserAgent } from '@/lib/api-client.js';
+import { readBoundedResponse, ResponseTooLargeError } from '@/lib/bounded-response.js';
 import { env } from '@/lib/env-config.js';
 import { generateId } from '@/lib/generate-id.js';
 import { logger } from '@/lib/logger.js';
 import { isValidUrl } from '@/lib/url-validator.js';
+
+// Applies to decoded bytes, enforced while reading the body.
+const MAX_IMAGE_DOWNLOAD_BYTES = 10 * 1024 * 1024;
 
 type FileType = 'uploads' | 'articles' | 'avatars';
 type ImageType = 'uploads' | 'articles' | 'avatars';
@@ -273,16 +277,14 @@ class LocalStorageAdapter implements IStorageService {
           throw new Error(`Failed to download image: ${response.status} ${response.statusText}`);
         }
 
-        const contentLength = response.headers.get('content-length');
-        const maxSize = 10 * 1024 * 1024;
-        if (contentLength && Number.parseInt(contentLength, 10) > maxSize) {
-          throw new Error('Image is too large (max 10MB)');
-        }
-
-        const buffer = Buffer.from(await response.arrayBuffer());
-        if (buffer.length > maxSize) {
-          throw new Error('Downloaded image is too large (max 10MB)');
-        }
+        const buffer = await readBoundedResponse(response, MAX_IMAGE_DOWNLOAD_BYTES).catch(
+          (error: unknown) => {
+            if (error instanceof ResponseTooLargeError) {
+              throw new Error('Image is too large (max 10MB)');
+            }
+            throw error;
+          }
+        );
 
         const originalName = sharedUtils.extractFilenameFromUrl(imageUrl) ?? 'image.jpg';
         logger.info(`Downloaded ${buffer.length} bytes from ${imageUrl}`);
@@ -456,7 +458,7 @@ class S3StorageAdapter implements IStorageService {
         throw new Error(`Failed to download image: ${response.status}`);
       }
 
-      const buffer = Buffer.from(await response.arrayBuffer());
+      const buffer = await readBoundedResponse(response, MAX_IMAGE_DOWNLOAD_BYTES);
       const originalName = sharedUtils.extractFilenameFromUrl(imageUrl) ?? 'image.jpg';
 
       return this.uploadImage(buffer, originalName, metadata?.userId, 'articles');
