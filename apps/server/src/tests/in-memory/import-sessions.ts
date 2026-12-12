@@ -137,6 +137,23 @@ export function createInMemoryImportSessionsAdapter(): {
       return updated;
     },
 
+    findSessionLinkUrls: async (sessionId, _userId) =>
+      (linksBySession.get(sessionId) ?? []).map(({ id, url }) => ({ id, url })),
+
+    setRowCounts: async (id, userId, counts) => {
+      const existing = store.get(id);
+      if (!existing || existing.userId !== userId) return null;
+      const updated: ImportSessionData = {
+        ...existing,
+        importedCount: counts.imported,
+        skippedCount: counts.skipped,
+        failedCount: counts.failed,
+        updatedAt: new Date()
+      };
+      store.set(id, updated);
+      return updated;
+    },
+
     reconcileExtractionCounts: async (id, userId) => {
       const existing = store.get(id);
       if (!existing || existing.userId !== userId) return null;

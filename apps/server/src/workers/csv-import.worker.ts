@@ -2,8 +2,7 @@ import { promises as fs } from 'node:fs';
 
 import type { Job, JobProgress } from 'bullmq';
 
-import type { ContentExtractionJobData } from '@/queues/content-extraction.queue.js';
-import { enqueueContentExtraction } from '@/queues/content-extraction.queue.js';
+import { enqueueImportedLinkExtraction } from '@/queues/content-extraction.queue.js';
 import type { CsvImportJobData } from '@/queues/csv-import.queue.js';
 
 import { db } from '@/db/index.js';
@@ -45,6 +44,23 @@ async function readCsvFile(
   const dataLines = hasHeader ? lines.slice(1) : lines;
 
   return { headerColumns, dataLines };
+}
+
+// BullMQ increments attemptsMade only after the processor settles, so the attempt running now is
+// the last one when attemptsMade + 1 reaches the configured attempts (see Job.shouldRetryJob).
+function isFinalAttempt(job: Job<CsvImportJobData>): boolean {
+  return job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
+}
+
+// The source file is needed by every retry, so it is removed only after success or final failure.
+// A failed removal is a cleanup problem to log, never a reason to replay the import.
+async function removeSourceFile(filePath: string): Promise<void> {
+  try {
+    await fs.unlink(filePath);
+    logger.info(`[${workerName}] Deleted CSV file: ${filePath}`);
+  } catch (deleteError) {
+    logger.warn(`[${workerName}] Failed to delete CSV file: ${deleteError}`);
+  }
 }
 
 async function csvImportJob(job: Job<CsvImportJobData>): Promise<{
@@ -92,7 +108,20 @@ async function csvImportJob(job: Job<CsvImportJobData>): Promise<{
 
     logger.info(`[${workerName}] Using tag group: ${tagName}`);
 
-    const existingUrls = new Set((await links.findAllUrls(userId)).map((url) => url.toLowerCase()));
+    // Every attempt replays the whole file. Links this session created in an earlier attempt are
+    // resumed rather than skipped as pre-existing or created a second time.
+    const sessionLinkIds = new Map<string, string>();
+    for (const link of await importSessions.findSessionLinkUrls(importSessionId, userId)) {
+      sessionLinkIds.set(link.url.toLowerCase(), link.id);
+    }
+
+    const outsideUrls = new Set(
+      (await links.findAllUrls(userId))
+        .map((url) => url.toLowerCase())
+        .filter((url) => !sessionLinkIds.has(url))
+    );
+    // URLs imported earlier in this file, so repeated occurrences stay duplicate skips
+    const importedUrls = new Set<string>();
 
     const allExistingTags = await tags.findTagsByUserId(userId);
     const tagLookupMap = new Map<string, Omit<Tag, 'userId'>>();
@@ -124,9 +153,17 @@ async function csvImportJob(job: Job<CsvImportJobData>): Promise<{
       });
     }
 
+    // counts are recomputed by each attempt and written as absolute values
     let importedCount = 0;
     let skippedCount = 0;
     let failedCount = 0;
+
+    const publishCounts = () =>
+      importSessions.setRowCounts(importSessionId, userId, {
+        failed: failedCount,
+        imported: importedCount,
+        skipped: skippedCount
+      });
 
     const batchSize = 20;
     for (let i = 0; i < dataLines.length; i += batchSize) {
@@ -153,47 +190,44 @@ async function csvImportJob(job: Job<CsvImportJobData>): Promise<{
 
           if (!url || !(await isValidUrl(url))) {
             failedCount++;
-            await importSessions.incrementCounts(importSessionId, userId, {
-              failed: 1
-            });
             continue;
           }
 
-          const hasDuplicate = existingUrls.has(url.toLowerCase());
+          const urlKey = url.toLowerCase();
 
-          if (hasDuplicate) {
+          if (importedUrls.has(urlKey) || outsideUrls.has(urlKey)) {
             skippedCount++;
-            await importSessions.incrementCounts(importSessionId, userId, {
-              skipped: 1
-            });
             logger.debug(`[${workerName}] Skipping duplicate URL: ${url}`);
             continue;
           }
 
-          const newLink = await links.create({
-            author: null,
-            content: null,
-            createdAt: timeAddedValue
-              ? new Date(timeAddedValue).toISOString()
-              : new Date().toISOString(),
-            excerpt: null,
-            isArchived: false,
-            isFavorite: false,
-            isPaywalled: false,
-            isRead: false,
-            lastReadAt: null,
-            priority: 'none',
-            processingStatus: 'pending',
-            publishedAt: null,
-            readingProgress: 0,
-            readingTime: 0,
-            textContent: null,
-            timeSpentReading: 0,
-            title: title || url,
-            url,
-            userId,
-            importSessionId
-          });
+          const resumedLinkId = sessionLinkIds.get(urlKey);
+          const newLink = resumedLinkId
+            ? { id: resumedLinkId }
+            : await links.create({
+                author: null,
+                content: null,
+                createdAt: timeAddedValue
+                  ? new Date(timeAddedValue).toISOString()
+                  : new Date().toISOString(),
+                excerpt: null,
+                isArchived: false,
+                isFavorite: false,
+                isPaywalled: false,
+                isRead: false,
+                lastReadAt: null,
+                priority: 'none',
+                processingStatus: 'pending',
+                publishedAt: null,
+                readingProgress: 0,
+                readingTime: 0,
+                textContent: null,
+                timeSpentReading: 0,
+                title: title || url,
+                url,
+                userId,
+                importSessionId
+              });
 
           if (newLink?.id) {
             const tagNames = parseTags(tagsValue);
@@ -214,71 +248,66 @@ async function csvImportJob(job: Job<CsvImportJobData>): Promise<{
 
           if (newLink) {
             importedCount++;
-            existingUrls.add(url.toLowerCase());
-            await importSessions.incrementCounts(importSessionId, userId, {
-              imported: 1
-            });
+            importedUrls.add(urlKey);
           } else {
             failedCount++;
-            await importSessions.incrementCounts(importSessionId, userId, {
-              failed: 1
-            });
           }
         } catch (rowError) {
           failedCount++;
-          await importSessions.incrementCounts(importSessionId, userId, {
-            failed: 1
-          });
           logger.error(`[${workerName}] Error processing row: ${rowError}`);
         }
       }
+
+      await publishCounts();
 
       if (i + batchSize < dataLines.length) {
         await new Promise((resolve) => setTimeout(resolve, 3000));
       }
     }
 
-    try {
-      await fs.unlink(filePath);
-      logger.info(`[${workerName}] Deleted CSV file: ${filePath}`);
-    } catch (deleteError) {
-      logger.warn(`[${workerName}] Failed to delete CSV file: ${deleteError}`);
-    }
+    await publishCounts();
 
     await importSessions.updateStatus(importSessionId, userId, {
       status: 'completed',
       completedAt: new Date()
     });
 
-    const pendingLinks = await importSessions.findPendingLinksInSession(importSessionId, userId, 1);
+    const [firstLink] = await importSessions.findPendingLinksInSession(importSessionId, userId, 1);
 
-    if (pendingLinks.length > 0) {
-      const firstLink = pendingLinks[0];
-
+    if (firstLink) {
       await importSessions.updateExtractionStatus(importSessionId, userId, {
         extractionStatus: 'in_progress'
       });
 
-      const jobData: ContentExtractionJobData = {
-        linkId: firstLink?.id as string,
-        url: firstLink?.url as string,
-        user: { id: userId },
-        importSessionId
-      };
+      // deduplicated per session/link, so a replayed attempt cannot queue the same link twice
+      await enqueueImportedLinkExtraction(
+        'process-imported-link',
+        {
+          linkId: firstLink.id,
+          url: firstLink.url,
+          user: { id: userId },
+          importSessionId
+        },
+        { priority: 20 }
+      );
 
-      await enqueueContentExtraction.add('process-imported-link', jobData, {
-        priority: 20
-      });
-
-      logger.info(`[${workerName}] Enqueued first link ${firstLink?.id} for content extraction`);
+      logger.info(`[${workerName}] Enqueued first link ${firstLink.id} for content extraction`);
     } else {
-      await importSessions.updateExtractionStatus(importSessionId, userId, {
-        extractionStatus: 'completed',
-        extractionProgress: 100,
-        extractionCompleted: importedCount,
-        extractionFailed: failedCount
-      });
+      // a replay can find extraction already under way or done; derive counters from link states
+      const reconciliation = await importSessions.reconcileExtractionCounts(
+        importSessionId,
+        userId
+      );
+
+      if (reconciliation && reconciliation.processing === 0) {
+        await importSessions.updateExtractionStatus(importSessionId, userId, {
+          extractionStatus: 'completed',
+          extractionProgress: 100
+        });
+      }
     }
+
+    await removeSourceFile(filePath);
 
     logger.info(
       `[${workerName}] CSV import job ${job.id} completed. Imported: ${importedCount}, Skipped: ${skippedCount}, Failed: ${failedCount}`
@@ -291,20 +320,24 @@ async function csvImportJob(job: Job<CsvImportJobData>): Promise<{
       status: 'completed'
     };
   } catch (error) {
-    logger.error(`[${workerName}] CSV import job ${job.id} failed: ${error}`);
+    const finalAttempt = isFinalAttempt(job);
 
-    try {
-      await importSessions.updateStatus(importSessionId, userId, {
-        status: 'failed',
-        errorMessage: error instanceof Error ? error.message : 'Unknown error',
-        completedAt: new Date()
-      });
+    logger.error(
+      `[${workerName}] CSV import job ${job.id} failed (attempt ${job.attemptsMade + 1} of ${job.opts.attempts ?? 1}): ${error}`
+    );
 
+    if (finalAttempt) {
       try {
-        await fs.unlink(filePath);
-      } catch {}
-    } catch (updateError) {
-      logger.error(`[${workerName}] Failed to update session status: ${updateError}`);
+        await importSessions.updateStatus(importSessionId, userId, {
+          status: 'failed',
+          errorMessage: error instanceof Error ? error.message : 'Unknown error',
+          completedAt: new Date()
+        });
+      } catch (updateError) {
+        logger.error(`[${workerName}] Failed to update session status: ${updateError}`);
+      }
+
+      await removeSourceFile(filePath);
     }
 
     throw error;

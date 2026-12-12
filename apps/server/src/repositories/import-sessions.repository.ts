@@ -118,6 +118,17 @@ export interface ExtractionReconciliation {
  * satisfy that interface stay valid; the Drizzle and in-memory adapters implement both.
  */
 export interface ImportSessionReplayRepository {
+  /** Links this session already created for the user, so a replayed import can resume them. */
+  findSessionLinkUrls(
+    sessionId: string,
+    userId: string
+  ): Promise<Array<{ id: string; url: string }>>;
+  /** Writes absolute row counts computed by one import attempt, replacing earlier totals. */
+  setRowCounts(
+    id: string,
+    userId: string,
+    counts: { failed: number; imported: number; skipped: number }
+  ): Promise<ImportSessionData | null>;
   /**
    * Recomputes the session's extraction counters and progress from its links' persisted states,
    * so replaying the same follow-up never inflates them. Returns null when the session is not the user's.
@@ -239,6 +250,28 @@ export function createDrizzleImportSessionsAdapter(
     findById,
     incrementExtractionCounts,
     reconcileExtractionCounts,
+
+    async findSessionLinkUrls(sessionId, userId) {
+      return db
+        .select({ id: linksTable.id, url: linksTable.url })
+        .from(linksTable)
+        .where(and(eq(linksTable.importSessionId, sessionId), eq(linksTable.userId, userId)));
+    },
+
+    async setRowCounts(id, userId, counts) {
+      const [row] = await db
+        .update(importSessionsTable)
+        .set({
+          importedCount: counts.imported,
+          skippedCount: counts.skipped,
+          failedCount: counts.failed,
+          updatedAt: new Date()
+        })
+        .where(and(eq(importSessionsTable.id, id), eq(importSessionsTable.userId, userId)))
+        .returning(sessionColumns);
+
+      return (row as ImportSessionData) ?? null;
+    },
 
     async findByIdOrThrow(id, userId) {
       const session = await findById(id, userId);

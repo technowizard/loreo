@@ -133,3 +133,50 @@ describe('import sessions repository: extraction reconciliation', () => {
     });
   });
 });
+
+describe('import sessions repository: replay lookups and absolute row counts', () => {
+  it('finds only the links this session created for this user', async () => {
+    await seedUser(USER_A_ID, 'import-a@example.com');
+    await seedUser(USER_B_ID, 'import-b@example.com');
+    const importSessions = createDrizzleImportSessionsAdapter(db);
+    const sessionId = await seedSession(USER_A_ID);
+    const otherSessionId = await seedSession(USER_A_ID);
+
+    await seedLinks(USER_A_ID, sessionId, ['pending', 'completed'], 'replay');
+    await seedLinks(USER_A_ID, otherSessionId, ['pending'], 'replay-other');
+    await seedLinks(USER_A_ID, null, ['completed'], 'replay-manual');
+
+    const found = await importSessions.findSessionLinkUrls(sessionId, USER_A_ID);
+
+    expect(found.map((link) => link.url).sort()).toEqual([
+      'https://example.com/replay/0',
+      'https://example.com/replay/1'
+    ]);
+    expect(found.every((link) => typeof link.id === 'string')).toBe(true);
+    await expect(importSessions.findSessionLinkUrls(sessionId, USER_B_ID)).resolves.toEqual([]);
+  });
+
+  it('replaces row counts instead of adding to them, scoped to the owner', async () => {
+    await seedUser(USER_A_ID, 'import-a@example.com');
+    await seedUser(USER_B_ID, 'import-b@example.com');
+    const importSessions = createDrizzleImportSessionsAdapter(db);
+    const sessionId = await seedSession(USER_A_ID);
+
+    await importSessions.setRowCounts(sessionId, USER_A_ID, { failed: 1, imported: 3, skipped: 2 });
+    const replayed = await importSessions.setRowCounts(sessionId, USER_A_ID, {
+      failed: 1,
+      imported: 3,
+      skipped: 2
+    });
+
+    expect(replayed).toMatchObject({ failedCount: 1, importedCount: 3, skippedCount: 2 });
+    await expect(
+      importSessions.setRowCounts(sessionId, USER_B_ID, { failed: 9, imported: 9, skipped: 9 })
+    ).resolves.toBeNull();
+    await expect(importSessions.findById(sessionId, USER_A_ID)).resolves.toMatchObject({
+      failedCount: 1,
+      importedCount: 3,
+      skippedCount: 2
+    });
+  });
+});
