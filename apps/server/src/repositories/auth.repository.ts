@@ -1,4 +1,4 @@
-import { and, count, desc, eq, isNotNull, isNull } from 'drizzle-orm';
+import { and, count, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import type * as schema from '@/db/schemas/index.js';
@@ -8,9 +8,11 @@ import { logger } from '@/lib/logger.js';
 
 import type {
   CreateUser,
+  PasswordUpdateResult,
   PublicUser,
   PublicUserWithRole,
   User,
+  UserSession,
   UserWithoutPassword
 } from '@/types/auth.js';
 
@@ -82,17 +84,19 @@ export interface AuthRepository {
   // Returns full User including passwordHash — only for auth verification
   findByIdWithCredentials(id: string): Promise<User | null>;
   findByIdIncludingDeleted(id: string): Promise<UserWithoutPassword | null>;
+  findActiveSessionById(id: string): Promise<UserSession | null>;
   listUsers(options?: ListUsersOptions): Promise<UserWithoutPassword[]>;
   update(
     id: string,
-    updates: Partial<Omit<User, 'passwordHash' | 'id' | 'createdAt'>>
+    updates: Partial<Omit<User, 'passwordHash' | 'sessionVersion' | 'id' | 'createdAt'>>
   ): Promise<PublicUser | null>;
   updateUserForAdmin(
     id: string,
     updates: Partial<Pick<User, 'name' | 'role'>>
   ): Promise<UserWithoutPassword | null>;
   updateRole(id: string, role: string): Promise<PublicUserWithRole>;
-  updatePassword(id: string, passwordHash: string): Promise<PublicUser | null>;
+  // Replaces the hash and increments sessionVersion in one statement, revoking older tokens.
+  updatePassword(id: string, passwordHash: string): Promise<PasswordUpdateResult | null>;
   updateDeletedAt(id: string, deletedAt: string | null): Promise<UserWithoutPassword>;
   countUsers(): Promise<number>;
   countActiveAdmins(): Promise<number>;
@@ -202,6 +206,22 @@ export function createDrizzleAuthAdapter(db: DrizzleClient): AuthRepository {
       return user;
     },
 
+    async findActiveSessionById(id) {
+      const [row] = await db
+        .select({ ...userWithoutPasswordColumns, sessionVersion: usersTable.sessionVersion })
+        .from(usersTable)
+        .where(and(eq(usersTable.id, id), isNull(usersTable.deletedAt)))
+        .limit(1);
+
+      if (!row) {
+        logger.warn(`No active session user found by id: ${id}`);
+        return null;
+      }
+
+      const { sessionVersion, ...user } = row;
+      return { user, sessionVersion };
+    },
+
     async listUsers(options = {}) {
       const { limit = 50, offset = 0, status = 'active' } = options;
 
@@ -245,18 +265,19 @@ export function createDrizzleAuthAdapter(db: DrizzleClient): AuthRepository {
     },
 
     async updatePassword(id, passwordHash) {
-      const [updatedUser] = await db
+      const [row] = await db
         .update(usersTable)
-        .set({ passwordHash })
+        .set({ passwordHash, sessionVersion: sql`${usersTable.sessionVersion} + 1` })
         .where(eq(usersTable.id, id))
-        .returning(publicUserColumns);
+        .returning({ ...publicUserColumns, sessionVersion: usersTable.sessionVersion });
 
-      if (!updatedUser) {
+      if (!row) {
         logger.warn(`No user found by id: ${id}`);
         return null;
       }
 
-      return updatedUser;
+      const { sessionVersion, ...user } = row;
+      return { user, sessionVersion };
     },
 
     async updateRole(id, role) {
