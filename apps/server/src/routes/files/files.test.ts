@@ -31,6 +31,7 @@ const FILE_CONTENT = 'test file content';
 let userId: string;
 let authCookie: string;
 let userFileKey: string;
+let svgFileKey: string;
 let sharedFileKey: string;
 let legacySharedArticleKey: string;
 let testUser: UserWithoutPassword;
@@ -52,6 +53,7 @@ beforeAll(async () => {
   authCookie = `token=${await generateToken(userId, testUser.email)}`;
 
   userFileKey = `user-${userId}/uploads/test.txt`;
+  svgFileKey = `user-${userId}/uploads/test.svg`;
   sharedFileKey = 'shared/uploads/test.txt';
   legacySharedArticleKey = 'shared/articles/test.txt';
 
@@ -65,6 +67,10 @@ beforeAll(async () => {
     recursive: true
   });
   await fs.writeFile(path.join(STORAGE_ROOT, userFileKey), FILE_CONTENT);
+  await fs.writeFile(
+    path.join(STORAGE_ROOT, svgFileKey),
+    '<svg xmlns="http://www.w3.org/2000/svg"></svg>'
+  );
   await fs.writeFile(path.join(STORAGE_ROOT, sharedFileKey), FILE_CONTENT);
   await fs.writeFile(path.join(STORAGE_ROOT, legacySharedArticleKey), FILE_CONTENT);
 });
@@ -321,6 +327,35 @@ describe('GET /files/:key', () => {
       expect(response.status).toBe(HttpStatus.OK);
       const text = await response.text();
       expect(text).toBe(FILE_CONTENT);
+    });
+
+    it('sets a sandboxing content security policy on SVG files', async () => {
+      const response = await client.files[':key{.*}'].$get(
+        { param: { key: svgFileKey } },
+        { headers: { Cookie: authCookie } }
+      );
+      expect(response.status).toBe(HttpStatus.OK);
+      const csp = response.headers.get('content-security-policy');
+      expect(csp).toContain("default-src 'none'");
+      expect(csp).toContain('sandbox');
+    });
+
+    it('sets the same policy on non-image files', async () => {
+      const response = await client.files[':key{.*}'].$get(
+        { param: { key: userFileKey } },
+        { headers: { Cookie: authCookie } }
+      );
+      const csp = response.headers.get('content-security-policy');
+      expect(csp).toContain("default-src 'none'");
+      expect(csp).toContain('sandbox');
+    });
+
+    it('sends nosniff', async () => {
+      const response = await client.files[':key{.*}'].$get(
+        { param: { key: svgFileKey } },
+        { headers: { Cookie: authCookie } }
+      );
+      expect(response.headers.get('x-content-type-options')).toBe('nosniff');
     });
   });
 });
