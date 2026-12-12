@@ -151,8 +151,8 @@ loreo/
 
 ## Prerequisites
 
-- Node.js 22+
-- pnpm 10+
+- Node.js 24+
+- pnpm 12+
 - Docker, for the recommended local setup
 
 ## Getting Started

@@ -9,54 +9,49 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as ProtectedRouteImport } from './routes/_protected'
 import { Route as AuthRouteImport } from './routes/_auth'
-import { Route as ProtectedAdminRouteImport } from './routes/_protected/admin'
-import { Route as ProtectedWithLayoutRouteImport } from './routes/_protected/_with-layout'
-import { Route as AuthRegisterRouteImport } from './routes/_auth/register'
+import { Route as ProtectedRouteImport } from './routes/_protected'
 import { Route as AuthLoginRouteImport } from './routes/_auth/login'
-import { Route as ProtectedAdminIndexRouteImport } from './routes/_protected/admin/index'
+import { Route as AuthRegisterRouteImport } from './routes/_auth/register'
+import { Route as ProtectedWithLayoutRouteImport } from './routes/_protected/_with-layout'
+import { Route as ProtectedAdminRouteImport } from './routes/_protected/admin'
 import { Route as ProtectedWithLayoutIndexRouteImport } from './routes/_protected/_with-layout/index'
-import { Route as ProtectedArticlesIdRouteImport } from './routes/_protected/articles/$id'
-import { Route as ProtectedAdminConnectionsRouteImport } from './routes/_protected/admin/connections'
 import { Route as ProtectedWithLayoutManageTagsRouteImport } from './routes/_protected/_with-layout/manage-tags'
-import { Route as ProtectedWithLayoutSettingsIndexRouteImport } from './routes/_protected/_with-layout/settings/index'
-import { Route as ProtectedWithLayoutFeedsIndexRouteImport } from './routes/_protected/_with-layout/feeds/index'
+import { Route as ProtectedAdminIndexRouteImport } from './routes/_protected/admin/index'
+import { Route as ProtectedAdminConnectionsRouteImport } from './routes/_protected/admin/connections'
+import { Route as ProtectedArticlesIdRouteImport } from './routes/_protected/articles/$id'
 import { Route as ProtectedWithLayoutArticlesIndexRouteImport } from './routes/_protected/_with-layout/articles/index'
+import { Route as ProtectedWithLayoutFeedsIndexRouteImport } from './routes/_protected/_with-layout/feeds/index'
+import { Route as ProtectedWithLayoutSettingsIndexRouteImport } from './routes/_protected/_with-layout/settings/index'
 import { Route as ProtectedWithLayoutSettingsImportArticlesIndexRouteImport } from './routes/_protected/_with-layout/settings/import-articles/index'
 import { Route as ProtectedWithLayoutSettingsImportArticlesSessionIdRouteImport } from './routes/_protected/_with-layout/settings/import-articles/$sessionId'
 
-const ProtectedRoute = ProtectedRouteImport.update({
-  id: '/_protected',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const AuthRoute = AuthRouteImport.update({
   id: '/_auth',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ProtectedAdminRoute = ProtectedAdminRouteImport.update({
-  id: '/admin',
-  path: '/admin',
-  getParentRoute: () => ProtectedRoute,
-} as any)
-const ProtectedWithLayoutRoute = ProtectedWithLayoutRouteImport.update({
-  id: '/_with-layout',
-  getParentRoute: () => ProtectedRoute,
-} as any)
-const AuthRegisterRoute = AuthRegisterRouteImport.update({
-  id: '/register',
-  path: '/register',
-  getParentRoute: () => AuthRoute,
+const ProtectedRoute = ProtectedRouteImport.update({
+  id: '/_protected',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const AuthLoginRoute = AuthLoginRouteImport.update({
   id: '/login',
   path: '/login',
   getParentRoute: () => AuthRoute,
 } as any)
-const ProtectedAdminIndexRoute = ProtectedAdminIndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => ProtectedAdminRoute,
+const AuthRegisterRoute = AuthRegisterRouteImport.update({
+  id: '/register',
+  path: '/register',
+  getParentRoute: () => AuthRoute,
+} as any)
+const ProtectedWithLayoutRoute = ProtectedWithLayoutRouteImport.update({
+  id: '/_with-layout',
+  getParentRoute: () => ProtectedRoute,
+} as any)
+const ProtectedAdminRoute = ProtectedAdminRouteImport.update({
+  id: '/admin',
+  path: '/admin',
+  getParentRoute: () => ProtectedRoute,
 } as any)
 const ProtectedWithLayoutIndexRoute =
   ProtectedWithLayoutIndexRouteImport.update({
@@ -64,10 +59,16 @@ const ProtectedWithLayoutIndexRoute =
     path: '/',
     getParentRoute: () => ProtectedWithLayoutRoute,
   } as any)
-const ProtectedArticlesIdRoute = ProtectedArticlesIdRouteImport.update({
-  id: '/articles/$id',
-  path: '/articles/$id',
-  getParentRoute: () => ProtectedRoute,
+const ProtectedWithLayoutManageTagsRoute =
+  ProtectedWithLayoutManageTagsRouteImport.update({
+    id: '/manage-tags',
+    path: '/manage-tags',
+    getParentRoute: () => ProtectedWithLayoutRoute,
+  } as any)
+const ProtectedAdminIndexRoute = ProtectedAdminIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => ProtectedAdminRoute,
 } as any)
 const ProtectedAdminConnectionsRoute =
   ProtectedAdminConnectionsRouteImport.update({
@@ -75,16 +76,15 @@ const ProtectedAdminConnectionsRoute =
     path: '/connections',
     getParentRoute: () => ProtectedAdminRoute,
   } as any)
-const ProtectedWithLayoutManageTagsRoute =
-  ProtectedWithLayoutManageTagsRouteImport.update({
-    id: '/manage-tags',
-    path: '/manage-tags',
-    getParentRoute: () => ProtectedWithLayoutRoute,
-  } as any)
-const ProtectedWithLayoutSettingsIndexRoute =
-  ProtectedWithLayoutSettingsIndexRouteImport.update({
-    id: '/settings/',
-    path: '/settings/',
+const ProtectedArticlesIdRoute = ProtectedArticlesIdRouteImport.update({
+  id: '/articles/$id',
+  path: '/articles/$id',
+  getParentRoute: () => ProtectedRoute,
+} as any)
+const ProtectedWithLayoutArticlesIndexRoute =
+  ProtectedWithLayoutArticlesIndexRouteImport.update({
+    id: '/articles/',
+    path: '/articles/',
     getParentRoute: () => ProtectedWithLayoutRoute,
   } as any)
 const ProtectedWithLayoutFeedsIndexRoute =
@@ -93,10 +93,10 @@ const ProtectedWithLayoutFeedsIndexRoute =
     path: '/feeds/',
     getParentRoute: () => ProtectedWithLayoutRoute,
   } as any)
-const ProtectedWithLayoutArticlesIndexRoute =
-  ProtectedWithLayoutArticlesIndexRouteImport.update({
-    id: '/articles/',
-    path: '/articles/',
+const ProtectedWithLayoutSettingsIndexRoute =
+  ProtectedWithLayoutSettingsIndexRouteImport.update({
+    id: '/settings/',
+    path: '/settings/',
     getParentRoute: () => ProtectedWithLayoutRoute,
   } as any)
 const ProtectedWithLayoutSettingsImportArticlesIndexRoute =
@@ -217,13 +217,6 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/_protected': {
-      id: '/_protected'
-      path: ''
-      fullPath: '/'
-      preLoaderRoute: typeof ProtectedRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/_auth': {
       id: '/_auth'
       path: ''
@@ -231,26 +224,12 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/_protected/admin': {
-      id: '/_protected/admin'
-      path: '/admin'
-      fullPath: '/admin'
-      preLoaderRoute: typeof ProtectedAdminRouteImport
-      parentRoute: typeof ProtectedRoute
-    }
-    '/_protected/_with-layout': {
-      id: '/_protected/_with-layout'
+    '/_protected': {
+      id: '/_protected'
       path: ''
       fullPath: '/'
-      preLoaderRoute: typeof ProtectedWithLayoutRouteImport
-      parentRoute: typeof ProtectedRoute
-    }
-    '/_auth/register': {
-      id: '/_auth/register'
-      path: '/register'
-      fullPath: '/register'
-      preLoaderRoute: typeof AuthRegisterRouteImport
-      parentRoute: typeof AuthRoute
+      preLoaderRoute: typeof ProtectedRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/_auth/login': {
       id: '/_auth/login'
@@ -259,12 +238,26 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthLoginRouteImport
       parentRoute: typeof AuthRoute
     }
-    '/_protected/admin/': {
-      id: '/_protected/admin/'
-      path: '/'
-      fullPath: '/admin/'
-      preLoaderRoute: typeof ProtectedAdminIndexRouteImport
-      parentRoute: typeof ProtectedAdminRoute
+    '/_auth/register': {
+      id: '/_auth/register'
+      path: '/register'
+      fullPath: '/register'
+      preLoaderRoute: typeof AuthRegisterRouteImport
+      parentRoute: typeof AuthRoute
+    }
+    '/_protected/_with-layout': {
+      id: '/_protected/_with-layout'
+      path: ''
+      fullPath: '/'
+      preLoaderRoute: typeof ProtectedWithLayoutRouteImport
+      parentRoute: typeof ProtectedRoute
+    }
+    '/_protected/admin': {
+      id: '/_protected/admin'
+      path: '/admin'
+      fullPath: '/admin'
+      preLoaderRoute: typeof ProtectedAdminRouteImport
+      parentRoute: typeof ProtectedRoute
     }
     '/_protected/_with-layout/': {
       id: '/_protected/_with-layout/'
@@ -273,12 +266,19 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProtectedWithLayoutIndexRouteImport
       parentRoute: typeof ProtectedWithLayoutRoute
     }
-    '/_protected/articles/$id': {
-      id: '/_protected/articles/$id'
-      path: '/articles/$id'
-      fullPath: '/articles/$id'
-      preLoaderRoute: typeof ProtectedArticlesIdRouteImport
-      parentRoute: typeof ProtectedRoute
+    '/_protected/_with-layout/manage-tags': {
+      id: '/_protected/_with-layout/manage-tags'
+      path: '/manage-tags'
+      fullPath: '/manage-tags'
+      preLoaderRoute: typeof ProtectedWithLayoutManageTagsRouteImport
+      parentRoute: typeof ProtectedWithLayoutRoute
+    }
+    '/_protected/admin/': {
+      id: '/_protected/admin/'
+      path: '/'
+      fullPath: '/admin/'
+      preLoaderRoute: typeof ProtectedAdminIndexRouteImport
+      parentRoute: typeof ProtectedAdminRoute
     }
     '/_protected/admin/connections': {
       id: '/_protected/admin/connections'
@@ -287,18 +287,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProtectedAdminConnectionsRouteImport
       parentRoute: typeof ProtectedAdminRoute
     }
-    '/_protected/_with-layout/manage-tags': {
-      id: '/_protected/_with-layout/manage-tags'
-      path: '/manage-tags'
-      fullPath: '/manage-tags'
-      preLoaderRoute: typeof ProtectedWithLayoutManageTagsRouteImport
-      parentRoute: typeof ProtectedWithLayoutRoute
+    '/_protected/articles/$id': {
+      id: '/_protected/articles/$id'
+      path: '/articles/$id'
+      fullPath: '/articles/$id'
+      preLoaderRoute: typeof ProtectedArticlesIdRouteImport
+      parentRoute: typeof ProtectedRoute
     }
-    '/_protected/_with-layout/settings/': {
-      id: '/_protected/_with-layout/settings/'
-      path: '/settings'
-      fullPath: '/settings/'
-      preLoaderRoute: typeof ProtectedWithLayoutSettingsIndexRouteImport
+    '/_protected/_with-layout/articles/': {
+      id: '/_protected/_with-layout/articles/'
+      path: '/articles'
+      fullPath: '/articles/'
+      preLoaderRoute: typeof ProtectedWithLayoutArticlesIndexRouteImport
       parentRoute: typeof ProtectedWithLayoutRoute
     }
     '/_protected/_with-layout/feeds/': {
@@ -308,11 +308,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProtectedWithLayoutFeedsIndexRouteImport
       parentRoute: typeof ProtectedWithLayoutRoute
     }
-    '/_protected/_with-layout/articles/': {
-      id: '/_protected/_with-layout/articles/'
-      path: '/articles'
-      fullPath: '/articles/'
-      preLoaderRoute: typeof ProtectedWithLayoutArticlesIndexRouteImport
+    '/_protected/_with-layout/settings/': {
+      id: '/_protected/_with-layout/settings/'
+      path: '/settings'
+      fullPath: '/settings/'
+      preLoaderRoute: typeof ProtectedWithLayoutSettingsIndexRouteImport
       parentRoute: typeof ProtectedWithLayoutRoute
     }
     '/_protected/_with-layout/settings/import-articles/': {

@@ -2,16 +2,28 @@ packages:
   - apps/*
   - packages/*
 
+# https://pnpm.io/settings#minimumreleaseage
+# https://pnpm.io/supply-chain-security#delay-dependency-updates
+minimumReleaseAge: 1440
+
+# save exact versions to package.json instead of broad ranges
+savePrefix: ''
+
 catalog:
   '@fdhl/oxlint-config': ^1.1.0
   '@total-typescript/ts-reset': ^0.6.1
-  '@types/node': ^22.13.14
+  '@types/node': ^24.0.0
   '@types/pg': ^8.16.0
   hono: ^4.12.32
   typescript: ^5.9.3
   vitest: ^4.1.2
   zod: ^4.1.13
 
-onlyBuiltDependencies:
-  - esbuild
-  - msw
+minimumReleaseAgeExclude:
+  - '@oxlint/*'
+  - oxlint
+
+allowBuilds:
+  esbuild: true
+  msgpackr-extract: true
+  msw: true
