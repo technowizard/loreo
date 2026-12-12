@@ -9,6 +9,10 @@ import { storageService } from '@/services/storage.service.js';
 
 import type { GetFileRoute } from './files.routes.js';
 
+// Stored files can come from arbitrary web pages. Opened directly, they must not run script
+// or load subresources in the app origin. `sandbox` applies even to image/svg+xml documents.
+const FILE_RESPONSE_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+
 export interface FileAccessInput {
   isShared: boolean;
   isUserOwned: boolean;
@@ -81,6 +85,8 @@ async function serveFile(c: Context<AppBindings>, key: string) {
       status: HttpStatus.OK,
       headers: {
         'Content-Type': contentType,
+        'Content-Security-Policy': FILE_RESPONSE_CSP,
+        'X-Content-Type-Options': 'nosniff',
         'Cache-Control': 'private, max-age=3600',
         'Content-Disposition': `inline; filename="${key.split('/').pop()}"`
       }
