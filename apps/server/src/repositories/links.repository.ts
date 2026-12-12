@@ -10,7 +10,13 @@ import {
   tagsTable
 } from '@/db/schemas/index.js';
 
-import { decodeCursor, extractCursor } from '@/lib/cursor.js';
+import {
+  decodeLinkCursor,
+  encodeLinkCursor,
+  type LinkCursor,
+  type LinkSort,
+  resolveLinkSort
+} from '@/lib/link-cursor.js';
 import { logger } from '@/lib/logger.js';
 
 import type { Highlight } from '@/types/highlights.js';
@@ -61,6 +67,45 @@ type LinkSearchFilters = {
   tagNames?: string;
 };
 
+function linkOrderBy(sort: LinkSort) {
+  switch (sort) {
+    case 'newest':
+      return [desc(linksTable.createdAt), desc(linksTable.id)];
+    case 'oldest':
+      return [asc(linksTable.createdAt), asc(linksTable.id)];
+    case 'shortest':
+      return [asc(linksTable.readingTime), asc(linksTable.id)];
+    case 'longest':
+      return [desc(linksTable.readingTime), asc(linksTable.id)];
+  }
+}
+
+// Must mirror linkOrderBy, or pages skip or repeat rows.
+function linkContinuation(cursor: LinkCursor) {
+  switch (cursor.sort) {
+    case 'newest':
+      return or(
+        lt(linksTable.createdAt, cursor.createdAt),
+        and(eq(linksTable.createdAt, cursor.createdAt), lt(linksTable.id, cursor.id))
+      );
+    case 'oldest':
+      return or(
+        gt(linksTable.createdAt, cursor.createdAt),
+        and(eq(linksTable.createdAt, cursor.createdAt), gt(linksTable.id, cursor.id))
+      );
+    case 'shortest':
+      return or(
+        gt(linksTable.readingTime, cursor.readingTime),
+        and(eq(linksTable.readingTime, cursor.readingTime), gt(linksTable.id, cursor.id))
+      );
+    case 'longest':
+      return or(
+        lt(linksTable.readingTime, cursor.readingTime),
+        and(eq(linksTable.readingTime, cursor.readingTime), gt(linksTable.id, cursor.id))
+      );
+  }
+}
+
 export interface LinksRepository {
   create(
     linkData: Omit<
@@ -100,38 +145,13 @@ export function createDrizzleLinksAdapter(db: DrizzleClient): LinksRepository {
     try {
       const limit = Math.min(options?.limit ?? 50, 100);
       const cursor = options?.cursor;
-      const orderDirection = options?.orderDirection ?? 'desc';
-      const ascending = orderDirection === 'asc';
-
-      const primaryOrderColumn = linksTable.createdAt;
-      const secondaryOrderColumn = linksTable.id;
+      const sort = resolveLinkSort(undefined, options?.orderDirection);
 
       const whereConditions = [eq(linksTable.userId, userId)];
 
       if (cursor) {
         try {
-          const cursorData = decodeCursor(cursor);
-          if (orderDirection === 'desc') {
-            whereConditions.push(
-              or(
-                lt(linksTable.createdAt, cursorData.createdAt),
-                and(
-                  eq(linksTable.createdAt, cursorData.createdAt),
-                  lt(linksTable.id, cursorData.id)
-                )
-              )!
-            );
-          } else {
-            whereConditions.push(
-              or(
-                gt(linksTable.createdAt, cursorData.createdAt),
-                and(
-                  eq(linksTable.createdAt, cursorData.createdAt),
-                  gt(linksTable.id, cursorData.id)
-                )
-              )!
-            );
-          }
+          whereConditions.push(linkContinuation(decodeLinkCursor(cursor, sort))!);
         } catch (error) {
           logger.error(`Invalid cursor provided: ${cursor} ${error}`);
           throw new Error('Invalid cursor format');
@@ -164,10 +184,7 @@ export function createDrizzleLinksAdapter(db: DrizzleClient): LinksRepository {
         })
         .from(linksTable)
         .where(and(...whereConditions))
-        .orderBy(
-          ascending ? asc(primaryOrderColumn) : desc(primaryOrderColumn),
-          ascending ? asc(secondaryOrderColumn) : desc(secondaryOrderColumn)
-        )
+        .orderBy(...linkOrderBy(sort))
         .limit(limit + 1);
 
       if (baseLinks.length === 0) {
@@ -177,7 +194,7 @@ export function createDrizzleLinksAdapter(db: DrizzleClient): LinksRepository {
       const hasMore = baseLinks.length > limit;
       const items = hasMore ? baseLinks.slice(0, -1) : baseLinks;
       const linkIds = items.map((l) => l.id);
-      const nextCursor = hasMore ? extractCursor(items) : undefined;
+      const nextCursor = hasMore ? encodeLinkCursor(sort, items.at(-1)!) : undefined;
 
       const tagRows = await db
         .select({
@@ -600,19 +617,13 @@ export function createDrizzleLinksAdapter(db: DrizzleClient): LinksRepository {
       try {
         const limit = Math.min(options?.limit ?? 50, 100);
         const cursor = options?.cursor;
+        const sort = resolveLinkSort(filters?.sortBy, options?.orderDirection);
         const whereClauses: ReturnType<typeof eq>[] = [eq(linksTable.userId, userId)];
 
         if (cursor) {
           try {
-            const cursorData = decodeCursor(cursor);
             whereClauses.push(
-              or(
-                lt(linksTable.createdAt, cursorData.createdAt),
-                and(
-                  eq(linksTable.createdAt, cursorData.createdAt),
-                  lt(linksTable.id, cursorData.id)
-                )
-              ) as ReturnType<typeof eq>
+              linkContinuation(decodeLinkCursor(cursor, sort)) as ReturnType<typeof eq>
             );
           } catch (error) {
             logger.error(`Invalid cursor provided for search: ${cursor} ${error}`);
@@ -750,19 +761,7 @@ export function createDrizzleLinksAdapter(db: DrizzleClient): LinksRepository {
           })
           .from(linksTable)
           .where(and(...whereClauses))
-          .orderBy(
-            ...(filters?.sortBy === 'newest'
-              ? [desc(linksTable.createdAt), desc(linksTable.id)]
-              : filters?.sortBy === 'oldest'
-                ? [asc(linksTable.createdAt), asc(linksTable.id)]
-                : filters?.sortBy === 'shortest'
-                  ? [asc(linksTable.readingTime), asc(linksTable.id)]
-                  : filters?.sortBy === 'longest'
-                    ? [desc(linksTable.readingTime), asc(linksTable.id)]
-                    : options?.orderDirection === 'desc'
-                      ? [desc(linksTable.createdAt), desc(linksTable.id)]
-                      : [asc(linksTable.createdAt), asc(linksTable.id)])
-          )
+          .orderBy(...linkOrderBy(sort))
           .limit(limit + 1);
 
         if (base.length === 0) return { items: [], hasMore: false, nextCursor: undefined };
@@ -770,7 +769,7 @@ export function createDrizzleLinksAdapter(db: DrizzleClient): LinksRepository {
         const hasMore = base.length > limit;
         const items = hasMore ? base.slice(0, -1) : base;
         const linkIds = items.map((l) => l.id);
-        const nextCursor = hasMore ? extractCursor(items) : undefined;
+        const nextCursor = hasMore ? encodeLinkCursor(sort, items.at(-1)!) : undefined;
 
         const tagRows = await db
           .select({

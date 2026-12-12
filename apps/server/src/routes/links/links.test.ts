@@ -7,10 +7,17 @@ import { createInMemoryImportSessionsAdapter } from '@/tests/in-memory/import-se
 import { createInMemoryLinksAdapter } from '@/tests/in-memory/links.js';
 import { createInMemoryTagsAdapter } from '@/tests/in-memory/tags.js';
 
+import { db } from '@/db/index.js';
+import { highlightsTable, linksTable, usersTable } from '@/db/schemas/index.js';
+
 import { createTestApp } from '@/lib/create-app.js';
+import { encodeCursor } from '@/lib/cursor.js';
 import { generateToken } from '@/lib/jwt.js';
 import { HttpStatus } from '@/lib/response.js';
 import type { Repos } from '@/lib/types.js';
+
+import { createDrizzleLinksAdapter } from '@/repositories/links.repository.js';
+import type { LinksRepository } from '@/repositories/links.repository.js';
 
 import type { UserWithoutPassword } from '@/types/auth.js';
 import type { Tag } from '@/types/tags.js';
@@ -44,7 +51,7 @@ const UNKNOWN_ID = '00000000-0000-0000-0000-000000000000';
 
 const authCookie = `token=${await generateToken(TEST_USER.id, TEST_USER.email)}`;
 
-function buildClient() {
+function buildClient(linksRepo?: LinksRepository) {
   const tagLinkRelations = new Map<string, Tag[]>();
   const tagsAdapter = createInMemoryTagsAdapter(tagLinkRelations);
   const authAdapter = createInMemoryAuthAdapter();
@@ -58,7 +65,7 @@ function buildClient() {
     auth: authAdapter,
     highlights: createInMemoryHighlightsAdapter(),
     importSessions: importSessionsAdapter.repo,
-    links: createInMemoryLinksAdapter(tagLinkRelations),
+    links: linksRepo ?? createInMemoryLinksAdapter(tagLinkRelations),
     tags: tagsAdapter.repo
   };
 
@@ -414,5 +421,119 @@ describe('links routes', () => {
         expect(json.result.id).toBe(id);
       }
     });
+  });
+});
+
+// These run the route against the real repository, so cursors and SQL ordering are exercised
+describe('GET /api/links pagination', () => {
+  const OTHER_USER_ID = '00000000-0000-0000-0000-000000000002';
+  const fixtureId = (n: number) => `30000000-0000-4000-8000-00000000000${n}`;
+  const headers = { Cookie: authCookie };
+
+  async function seed() {
+    await db.insert(usersTable).values(
+      [TEST_USER.id, OTHER_USER_ID].map((id) => ({
+        id,
+        email: `${id}@example.com`,
+        passwordHash: 'hashed-password',
+        name: id,
+        settings: {}
+      }))
+    );
+
+    const rows: Array<[number, string, number, string]> = [
+      [1, '2024-03-01T00:00:00Z', 5, TEST_USER.id],
+      [2, '2024-01-01T00:00:00Z', 0, TEST_USER.id],
+      [3, '2024-02-01T00:00:00Z', 5, TEST_USER.id],
+      [4, '2024-04-01T00:00:00Z', 2, TEST_USER.id],
+      [5, '2024-02-15T00:00:00Z', 1, OTHER_USER_ID]
+    ];
+    await db.insert(linksTable).values(
+      rows.map(([n, createdAt, readingTime, userId]) => ({
+        id: fixtureId(n),
+        content: 'full article body',
+        createdAt,
+        readingTime,
+        title: `Route fixture ${n}`,
+        url: `https://example.com/route-${n}`,
+        userId
+      }))
+    );
+    await db.insert(highlightsTable).values({
+      color: '#000000',
+      endOffset: 4,
+      linkId: fixtureId(1),
+      startOffset: 0,
+      text: 'full',
+      userId: TEST_USER.id
+    });
+  }
+
+  function buildPagedClient() {
+    return buildClient(createDrizzleLinksAdapter(db)).client;
+  }
+
+  it.each([
+    ['newest', [4, 1, 3, 2]],
+    ['oldest', [2, 3, 1, 4]],
+    ['shortest', [2, 4, 1, 3]],
+    ['longest', [1, 3, 4, 2]],
+    ['asc', [2, 3, 1, 4]],
+    ['desc', [4, 1, 3, 2]],
+    [undefined, [4, 1, 3, 2]]
+  ])('returns every article once across pages for sort %s', async (sort, expected) => {
+    await seed();
+    const paged = buildPagedClient();
+    const ids: string[] = [];
+    let cursor: string | undefined;
+
+    for (let page = 0; page < expected.length; page++) {
+      const response = await paged.links.$get({ query: { sort, cursor, limit: '1' } }, { headers });
+      if (response.status !== HttpStatus.OK) throw new Error(`Page failed: ${response.status}`);
+      const json = await response.json();
+
+      expect(json.message).toBe('Links fetched successfully');
+      expect(json.status).toBe(HttpStatus.OK);
+      expect(json.pagination).toMatchObject({ limit: 1, totalReturned: 1 });
+      const [item] = json.result;
+      if (!item) throw new Error('Expected an article');
+      expect(item).not.toHaveProperty('content');
+      expect(item.tags).toEqual([]);
+      expect(item.highlights).toHaveLength(item.id === fixtureId(1) ? 1 : 0);
+      ids.push(item.id);
+
+      cursor = json.pagination.nextCursor;
+      expect(json.pagination.hasMore).toBe(cursor !== undefined);
+      if (!cursor) break;
+    }
+
+    expect(cursor).toBeUndefined();
+    expect(ids).toEqual(expected.map(fixtureId));
+  });
+
+  const legacyCursor = encodeCursor({ createdAt: '2024-03-01T00:00:00Z', id: fixtureId(1) });
+
+  it.each([
+    ['a malformed cursor', 'newest', 'not-a-cursor'],
+    ['a legacy date cursor on a reading-time sort', 'shortest', legacyCursor]
+  ])('returns 400 for %s', async (_label, sort, cursor) => {
+    await seed();
+
+    const response = await buildPagedClient().links.$get({ query: { sort, cursor } }, { headers });
+
+    expect(response.status).toBe(HttpStatus.BAD_REQUEST);
+    expect(await response.json()).toMatchObject({ status: HttpStatus.BAD_REQUEST });
+  });
+
+  it('returns 400 when the cursor was issued for another sort', async () => {
+    await seed();
+    const paged = buildPagedClient();
+    const first = await paged.links.$get({ query: { sort: 'oldest', limit: '1' } }, { headers });
+    if (first.status !== HttpStatus.OK) throw new Error(`Page failed: ${first.status}`);
+    const cursor = (await first.json()).pagination.nextCursor;
+
+    const response = await paged.links.$get({ query: { sort: 'longest', cursor } }, { headers });
+
+    expect(response.status).toBe(HttpStatus.BAD_REQUEST);
   });
 });
