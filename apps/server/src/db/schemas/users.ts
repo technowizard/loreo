@@ -1,4 +1,13 @@
-import { index, jsonb, pgTable, text, timestamp, uuid, varchar } from 'drizzle-orm/pg-core';
+import {
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  uuid,
+  varchar
+} from 'drizzle-orm/pg-core';
 import { createInsertSchema, createSelectSchema } from 'drizzle-zod';
 
 export const usersTable = pgTable(
@@ -11,6 +20,8 @@ export const usersTable = pgTable(
     avatar: varchar('avatar', { length: 512 }),
     role: varchar('role', { length: 20 }).notNull().default('user'),
     settings: jsonb('settings').$type<Record<string, unknown>>().notNull().default({}),
+    // Incremented on every password change; tokens carrying an older version are revoked.
+    sessionVersion: integer('session_version').notNull().default(0),
     deletedAt: timestamp('deleted_at', { withTimezone: true, mode: 'string' }),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' })
       .notNull()
@@ -30,6 +41,7 @@ export const usersTable = pgTable(
 export const selectUsersSchema = createSelectSchema(usersTable).omit({
   role: true,
   passwordHash: true,
+  sessionVersion: true,
   createdAt: true,
   updatedAt: true,
   deletedAt: true
@@ -38,6 +50,7 @@ export const selectUsersSchema = createSelectSchema(usersTable).omit({
 export const insertUsersSchema = createInsertSchema(usersTable).omit({
   id: true,
   passwordHash: true,
+  sessionVersion: true,
   createdAt: true,
   updatedAt: true
 });

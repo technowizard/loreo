@@ -9,7 +9,7 @@ import { generateToken } from '@/lib/jwt.js';
 import { passwordManager } from '@/lib/password-manager.js';
 import { errorResponse, HttpStatus, successResponse } from '@/lib/response.js';
 
-import { authService } from '@/services/auth.service.js';
+import { AuthService, authService } from '@/services/auth.service.js';
 import { storageService } from '@/services/storage.service.js';
 
 import type {
@@ -70,7 +70,8 @@ export const create: AppRouteHandler<CreateRoute> = async (c) => {
     userId: createdUser.id
   });
 
-  const token = await generateToken(createdUser.id, createdUser.email);
+  // New accounts start at the column default, session version 0.
+  const token = await generateToken(createdUser.id, createdUser.email, 0);
   setCookie(c, 'token', token, cookieOptions);
 
   const response = successResponse(
@@ -107,7 +108,7 @@ export const login: AppRouteHandler<LoginRoute> = async (c) => {
     return c.json(response, response.status);
   }
 
-  const token = await generateToken(user.id, user.email);
+  const token = await generateToken(user.id, user.email, user.sessionVersion);
   setCookie(c, 'token', token, cookieOptions);
 
   const response = successResponse(
@@ -217,7 +218,18 @@ export const changePassword: AppRouteHandler<ChangePasswordRoute> = async (c) =>
   }
 
   try {
-    await authService.changeOwnPassword(user.id, currentPassword, newPassword, confirmNewPassword);
+    const service = new AuthService(c.get('repos').auth);
+    const { sessionVersion } = await service.changeOwnPassword(
+      user.id,
+      currentPassword,
+      newPassword,
+      confirmNewPassword
+    );
+
+    // Use the version returned by the password update itself. Re-reading it could pick up a
+    // later reset and hand this browser a token the reset meant to revoke.
+    const token = await generateToken(user.id, user.email, sessionVersion);
+    setCookie(c, 'token', token, cookieOptions);
 
     const response = successResponse(null, 'Password changed successfully', HttpStatus.OK);
     return c.json(response, HttpStatus.OK);

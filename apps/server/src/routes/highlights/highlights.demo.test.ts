@@ -29,12 +29,15 @@ const TEST_USER: UserWithoutPassword = {
 
 const TEST_LINK_ID = '00000000-0000-0000-0000-000000000010';
 
-const authCookie = `token=${await generateToken(TEST_USER.id, TEST_USER.email)}`;
+const authCookie = `token=${await generateToken(TEST_USER.id, TEST_USER.email, 0)}`;
 
 function buildClient() {
   const repos = createInMemoryRepos();
 
   repos.auth.findById = async (id) => (id === TEST_USER.id ? TEST_USER : null);
+
+  repos.auth.findActiveSessionById = async (id) =>
+    id === TEST_USER.id ? { user: TEST_USER, sessionVersion: 0 } : null;
 
   repos.links.findById = async (id, userId) => {
     if (id === TEST_LINK_ID && userId === TEST_USER.id) {

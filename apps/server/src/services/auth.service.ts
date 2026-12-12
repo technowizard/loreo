@@ -7,7 +7,7 @@ import { passwordManager } from '@/lib/password-manager.js';
 import type { AuthRepository } from '@/repositories/auth.repository.js';
 import { createDrizzleAuthAdapter } from '@/repositories/auth.repository.js';
 
-class AuthService {
+export class AuthService {
   constructor(private repo: AuthRepository = createDrizzleAuthAdapter(db)) {}
 
   async updateOwnEmail(userId: string, currentPassword: string, newEmail: string) {
@@ -50,7 +50,12 @@ class AuthService {
     }
 
     const passwordHash = await passwordManager.hash(newPassword);
-    return await this.repo.updatePassword(userId, passwordHash);
+    const updated = await this.repo.updatePassword(userId, passwordHash);
+    if (!updated) {
+      throw new Error('User not found');
+    }
+
+    return updated;
   }
 
   async getOwnSettings(userId: string): Promise<UserSettings> {

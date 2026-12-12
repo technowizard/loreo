@@ -28,7 +28,7 @@ async function createAdmin(repos: ReturnType<typeof createInMemoryRepos>) {
     name: 'Admin',
     role: 'admin'
   });
-  const token = await generateToken(admin.id, admin.email);
+  const token = await generateToken(admin.id, admin.email, 0);
 
   return { admin, token };
 }
@@ -51,7 +51,7 @@ describe('admin routes', () => {
         name: 'Reader',
         role: 'user'
       });
-      const token = await generateToken(user.id, user.email);
+      const token = await generateToken(user.id, user.email, 0);
 
       const response = await app.request('/admin/users', {
         headers: { Cookie: `token=${token}` }
@@ -276,6 +276,67 @@ describe('admin routes', () => {
       });
 
       expect(response.status).toBe(HttpStatus.UNPROCESSABLE_ENTITY);
+    });
+
+    it('revokes the target user sessions without issuing a target token', async () => {
+      const { app, repos } = buildApp();
+      const { token: adminToken } = await createAdmin(repos);
+      const target = await repos.auth.create({
+        email: 'revoked-admin@example.com',
+        passwordHash: await passwordManager.hash('old-password'),
+        name: 'Revoked Admin',
+        role: 'admin'
+      });
+      const bystander = await repos.auth.create({
+        email: 'bystander-admin@example.com',
+        passwordHash: 'secret',
+        name: 'Bystander Admin',
+        role: 'admin'
+      });
+      const targetToken = await generateToken(target.id, target.email, 0);
+      const bystanderToken = await generateToken(bystander.id, bystander.email, 0);
+      const listUsersStatus = async (token: string) =>
+        (await app.request('/admin/users', { headers: { Cookie: `token=${token}` } })).status;
+      expect(await listUsersStatus(targetToken)).toBe(HttpStatus.OK);
+
+      const response = await app.request(`/admin/users/${target.id}/reset-password`, {
+        method: 'POST',
+        headers: { Cookie: `token=${adminToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ newPassword: 'new-password', confirmNewPassword: 'new-password' })
+      });
+      const text = await response.text();
+
+      expect(response.status).toBe(HttpStatus.OK);
+      expect(response.headers.get('set-cookie')).toBeNull();
+      expect(text).not.toContain('sessionVersion');
+      expect(text).not.toContain('passwordHash');
+      expect(await listUsersStatus(targetToken)).toBe(HttpStatus.UNAUTHORIZED);
+      expect(await listUsersStatus(adminToken)).toBe(HttpStatus.OK);
+      expect(await listUsersStatus(bystanderToken)).toBe(HttpStatus.OK);
+    });
+
+    it('keeps the target user sessions when the reset fails', async () => {
+      const { app, repos } = buildApp();
+      const { token: adminToken } = await createAdmin(repos);
+      const target = await repos.auth.create({
+        email: 'kept-admin@example.com',
+        passwordHash: 'secret',
+        name: 'Kept Admin',
+        role: 'admin'
+      });
+      const targetToken = await generateToken(target.id, target.email, 0);
+
+      const response = await app.request(`/admin/users/${target.id}/reset-password`, {
+        method: 'POST',
+        headers: { Cookie: `token=${adminToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ newPassword: 'new-password', confirmNewPassword: 'different' })
+      });
+      const listResponse = await app.request('/admin/users', {
+        headers: { Cookie: `token=${targetToken}` }
+      });
+
+      expect(response.status).toBe(HttpStatus.UNPROCESSABLE_ENTITY);
+      expect(listResponse.status).toBe(HttpStatus.OK);
     });
   });
 

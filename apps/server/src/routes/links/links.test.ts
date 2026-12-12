@@ -42,7 +42,7 @@ const TEST_USER: UserWithoutPassword = {
 
 const UNKNOWN_ID = '00000000-0000-0000-0000-000000000000';
 
-const authCookie = `token=${await generateToken(TEST_USER.id, TEST_USER.email)}`;
+const authCookie = `token=${await generateToken(TEST_USER.id, TEST_USER.email, 0)}`;
 
 function buildClient() {
   const tagLinkRelations = new Map<string, Tag[]>();
@@ -53,6 +53,8 @@ function buildClient() {
   // The auth middleware resolves the JWT user ID via findById.
   // Override to return TEST_USER for requests authenticated with authCookie.
   authAdapter.findById = async (id) => (id === TEST_USER.id ? TEST_USER : null);
+  authAdapter.findActiveSessionById = async (id) =>
+    id === TEST_USER.id ? { user: TEST_USER, sessionVersion: 0 } : null;
 
   const repos: Repos = {
     auth: authAdapter,
