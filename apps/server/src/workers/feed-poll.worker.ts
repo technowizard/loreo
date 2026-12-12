@@ -93,7 +93,7 @@ feedPollWorker.on('failed', (job: Job<FeedPollJobData> | undefined, error: Error
 });
 
 feedPollWorker.on('error', (error: Error) => {
-  logger.error(`[${workerName}] Error in feed poll worker: ${JSON.stringify(error)}`);
+  logger.error({ err: error }, `[${workerName}] Error in feed poll worker`);
 });
 
 logger.info(

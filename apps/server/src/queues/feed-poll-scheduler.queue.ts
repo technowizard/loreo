@@ -13,7 +13,7 @@ const SCHEDULER_ID = 'feed-poll-due-scan';
 const feedPollSchedulerQueue = createQueue('feed-poll-scheduler');
 
 feedPollSchedulerQueue.on('error', (error: Error) => {
-  logger.error(`[Queue] Feed poll scheduler queue error: ${JSON.stringify(error)}`);
+  logger.error({ err: error }, '[Queue] Feed poll scheduler queue error');
 });
 
 export async function registerFeedPollScheduler(

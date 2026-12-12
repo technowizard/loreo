@@ -30,6 +30,8 @@ const enqueueContentExtractionMock = vi.hoisted(() => ({
   on: vi.fn()
 }));
 
+const enqueueImportedLinkExtractionMock = vi.hoisted(() => vi.fn());
+
 const linksAdapterMock = vi.hoisted(() => ({
   findById: vi.fn(),
   update: vi.fn()
@@ -38,6 +40,7 @@ const linksAdapterMock = vi.hoisted(() => ({
 const importSessionsAdapterMock = vi.hoisted(() => ({
   incrementExtractionCounts: vi.fn(),
   findPendingLinksInSession: vi.fn(),
+  reconcileExtractionCounts: vi.fn(),
   updateExtractionStatus: vi.fn()
 }));
 
@@ -56,7 +59,8 @@ vi.mock('@/lib/job-queue.js', () => ({
 }));
 
 vi.mock('@/queues/content-extraction.queue.js', () => ({
-  enqueueContentExtraction: enqueueContentExtractionMock
+  enqueueContentExtraction: enqueueContentExtractionMock,
+  enqueueImportedLinkExtraction: enqueueImportedLinkExtractionMock
 }));
 
 vi.mock('@/repositories/import-sessions.repository.js', () => ({
@@ -94,7 +98,9 @@ describe('content extraction worker in demo mode', () => {
     expect(linksAdapterMock.update).not.toHaveBeenCalled();
     expect(importSessionsAdapterMock.findPendingLinksInSession).not.toHaveBeenCalled();
     expect(importSessionsAdapterMock.incrementExtractionCounts).not.toHaveBeenCalled();
+    expect(importSessionsAdapterMock.reconcileExtractionCounts).not.toHaveBeenCalled();
     expect(importSessionsAdapterMock.updateExtractionStatus).not.toHaveBeenCalled();
     expect(enqueueContentExtractionMock.add).not.toHaveBeenCalled();
+    expect(enqueueImportedLinkExtractionMock).not.toHaveBeenCalled();
   });
 });
