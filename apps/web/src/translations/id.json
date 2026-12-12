@@ -162,6 +162,13 @@
     }
   },
   "articles": {
+    "error": {
+      "title": "Artikelmu gagal dimuat",
+      "description": "Periksa koneksimu, lalu coba lagi.",
+      "retry": "Coba lagi",
+      "refreshFailed": "Artikel gagal disegarkan. Menampilkan daftar terakhir yang dimuat.",
+      "loadMoreFailed": "Gagal memuat artikel lainnya."
+    },
     "toasts": {
       "saving": "Menyimpan...",
       "updating": "Memperbarui...",
@@ -175,7 +182,10 @@
       "tagCreated": "Tag \"{{name}}\" dibuat",
       "failedUpdateTags": "Gagal memperbarui tag",
       "tagsUpdated": "Tag diperbarui",
-      "priorityUpdated": "Prioritas diperbarui"
+      "priorityUpdated": "Prioritas diperbarui",
+      "failedUpdateLink": "Gagal memperbarui tautan",
+      "failedDeleteLink": "Gagal menghapus tautan",
+      "failedReprocessLink": "Gagal memasukkan tautan ke antrean pemrosesan ulang"
     },
     "toolbar": {
       "searchPlaceholder": "Cari artikel...",

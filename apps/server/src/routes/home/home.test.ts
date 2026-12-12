@@ -26,7 +26,7 @@ const TEST_USER: UserWithoutPassword = {
   updatedAt: new Date().toISOString()
 };
 
-const authCookie = `token=${await generateToken(TEST_USER.id, TEST_USER.email)}`;
+const authCookie = `token=${await generateToken(TEST_USER.id, TEST_USER.email, 0)}`;
 
 const SHORT_LINKS = DEMO_LINKS.filter(
   (l) => !l.isRead && !l.isArchived && l.processingStatus === 'completed' && l.readingTime < 10
@@ -97,6 +97,8 @@ const seededSuggestions: HomeSuggestions = {
 function buildClient(suggestions: HomeSuggestions) {
   const repos = createInMemoryRepos();
   repos.auth.findById = async (id) => (id === TEST_USER.id ? TEST_USER : null);
+  repos.auth.findActiveSessionById = async (id) =>
+    id === TEST_USER.id ? { user: TEST_USER, sessionVersion: 0 } : null;
   repos.links.getHomeSuggestions = async () => suggestions;
 
   return testClient(

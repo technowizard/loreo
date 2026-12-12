@@ -24,7 +24,7 @@ enqueueCsvImport.on('waiting', (job: Job<CsvImportJobData>) => {
 });
 
 enqueueCsvImport.on('error', (error: Error) => {
-  logger.error(`[Queue] CSV import queue error: ${JSON.stringify(error)}`);
+  logger.error({ err: error }, '[Queue] CSV import queue error');
 });
 
 export { enqueueCsvImport };

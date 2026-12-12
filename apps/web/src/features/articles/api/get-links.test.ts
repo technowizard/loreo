@@ -1,4 +1,4 @@
-import { waitFor } from '@testing-library/react';
+import { act, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vitest';
 
@@ -102,5 +102,83 @@ describe('useGetLinks', () => {
     });
 
     expect(result.current.hasNextPage).toBe(false);
+  });
+
+  it('flags an initial failure and recovers through refetch', async () => {
+    let healthy = false;
+    server.use(
+      http.get(`${API_URL}/links`, () =>
+        healthy
+          ? HttpResponse.json({ message: 'ok', result: mockLinks, status: 200 })
+          : HttpResponse.json({ message: 'failed', status: 400 }, { status: 400 })
+      )
+    );
+
+    const { result } = renderHookWithProviders(() => useGetLinks({ filters: {} }));
+
+    await waitFor(() => {
+      expect(result.current.isLoadingError).toBe(true);
+    });
+    expect(result.current.isRefetchError).toBe(false);
+
+    healthy = true;
+    await act(async () => {
+      await result.current.refetch();
+    });
+
+    await waitFor(() => {
+      expect(result.current.data).toEqual(mockLinks);
+    });
+    expect(result.current.isLoadingError).toBe(false);
+  });
+
+  it('keeps a next-page failure for the failed filters only until a retry succeeds', async () => {
+    let healthy = false;
+    server.use(
+      http.get(`${API_URL}/links`, ({ request }) => {
+        if (new URL(request.url).searchParams.get('cursor')) {
+          return healthy
+            ? HttpResponse.json({ message: 'ok', result: [], status: 200 })
+            : HttpResponse.json({ message: 'failed', status: 400 }, { status: 400 });
+        }
+
+        return HttpResponse.json({
+          message: 'ok',
+          result: mockLinks,
+          status: 200,
+          pagination: { nextCursor: 'cursor-2', hasMore: true, limit: 20, totalReturned: 1 }
+        });
+      })
+    );
+
+    const { result, rerender } = renderHookWithProviders(
+      ({ q }: { q: string }) => useGetLinks({ filters: { q } }),
+      { initialProps: { q: 'first' } }
+    );
+    await waitFor(() => {
+      expect(result.current.hasNextPage).toBe(true);
+    });
+
+    await act(async () => {
+      await result.current.fetchNextPage();
+    });
+    await act(async () => {
+      await result.current.refetch();
+    });
+
+    expect(result.current.isFetchNextPageError).toBe(true);
+    expect(result.current.isRefetchError).toBe(false);
+    expect(result.current.data).toEqual(mockLinks);
+
+    rerender({ q: 'second' });
+    expect(result.current.isFetchNextPageError).toBe(false);
+
+    rerender({ q: 'first' });
+    healthy = true;
+    await act(async () => {
+      await result.current.fetchNextPage();
+    });
+
+    expect(result.current.isFetchNextPageError).toBe(false);
   });
 });

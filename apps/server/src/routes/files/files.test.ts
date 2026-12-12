@@ -50,7 +50,7 @@ beforeAll(async () => {
   };
 
   userId = testUser.id;
-  authCookie = `token=${await generateToken(userId, testUser.email)}`;
+  authCookie = `token=${await generateToken(userId, testUser.email, 0)}`;
 
   userFileKey = `user-${userId}/uploads/test.txt`;
   svgFileKey = `user-${userId}/uploads/test.svg`;
@@ -109,6 +109,7 @@ function createFakeAuthRepository(user: UserWithoutPassword): AuthRepository {
     findById: async (id) => (id === user.id ? user : null),
     findByIdWithCredentials: async () => null,
     findByIdIncludingDeleted: async () => null,
+    findActiveSessionById: async (id) => (id === user.id ? { user, sessionVersion: 0 } : null),
     listUsers: async () => [],
     update: async () => null,
     updateUserForAdmin: async () => null,

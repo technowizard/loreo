@@ -38,7 +38,7 @@ feedPollSchedulerWorker.on('failed', (job: Job<FeedPollScanJobData> | undefined,
 });
 
 feedPollSchedulerWorker.on('error', (error: Error) => {
-  logger.error(`[${workerName}] Error: ${JSON.stringify(error)}`);
+  logger.error({ err: error }, `[${workerName}] Error`);
 });
 
 logger.info(`[${workerName}] Feed poll scheduler worker started and listening for scan jobs.`);

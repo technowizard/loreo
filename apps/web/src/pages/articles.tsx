@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { getRecentlyCompletedLinkIds } from '@/features/articles/utils/get-completed-link-ids';
 
@@ -46,11 +48,42 @@ function ArticleListSkeleton() {
   ));
 }
 
+function InlineLoadError({
+  isRetrying,
+  message,
+  onRetry
+}: {
+  isRetrying: boolean;
+  message: string;
+  onRetry: () => void;
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <div
+      className="text-muted-foreground flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3 text-sm"
+      role="alert"
+    >
+      <p>{message}</p>
+      <Button
+        className="min-h-10"
+        disabled={isRetrying}
+        onClick={onRetry}
+        type="button"
+        variant="outline"
+      >
+        {t('articles.error.retry')}
+      </Button>
+    </div>
+  );
+}
+
 function ArticlesPage() {
   const { isDesktop, isMobile, isTablet } = useMediaQuery();
   const isDemo = env.isDemo;
   const queryClient = useQueryClient();
   const notifySuccess = useNotificationsStore.useSuccess();
+  const notifyError = useNotificationsStore.useError();
   const { t } = useTranslation();
 
   const navigate = useNavigate();
@@ -138,14 +171,7 @@ function ArticlesPage() {
 
   const updateLinkMutation = useUpdateLink({
     mutationConfig: {
-      onMutate: () =>
-        toast.loading(t('articles.toasts.updating'), {
-          position: 'top-right',
-          richColors: true
-        }),
       onSuccess: (_, { body }) => {
-        toast.dismiss();
-
         if (body.isFavorite !== undefined) {
           return body.isFavorite
             ? notifySuccess(t('reader.actions.markedAsFavorite'))
@@ -167,13 +193,7 @@ function ArticlesPage() {
 
   const deleteLinkMutation = useDeleteLink({
     mutationConfig: {
-      onMutate: () =>
-        toast.loading(t('articles.toasts.deletingLink'), {
-          position: 'top-right',
-          richColors: true
-        }),
       onSuccess: () => {
-        toast.dismiss();
         notifySuccess(t('articles.toasts.linkDeleted'));
       }
     }
@@ -181,34 +201,67 @@ function ArticlesPage() {
 
   const refetchLinkMutation = useRefetchLink({
     mutationConfig: {
-      onMutate: () =>
-        toast.loading(t('articles.toasts.reprocessing'), {
-          position: 'top-right',
-          richColors: true
-        }),
       onSuccess: () => {
-        toast.dismiss();
         notifySuccess(t('articles.toasts.queuedForReprocessing'));
       }
     }
   });
 
+  // Each operation owns its loading toast, so settling one never clears another.
+  const runWithLoadingToast = useCallback(
+    async (loadingMessage: string, failureMessage: string, operation: () => Promise<unknown>) => {
+      const toastId = toast.loading(loadingMessage, { position: 'top-right', richColors: true });
+
+      try {
+        await operation();
+        return true;
+      } catch {
+        notifyError(failureMessage);
+        return false;
+      } finally {
+        toast.dismiss(toastId);
+      }
+    },
+    [notifyError]
+  );
+
   const handleUpdateLink = useCallback(
-    (linkId: string, body: UpdateLinkBody) => updateLinkMutation.mutate({ body, linkId }),
-    [updateLinkMutation]
+    (linkId: string, body: UpdateLinkBody) => {
+      void runWithLoadingToast(
+        t('articles.toasts.updating'),
+        t('articles.toasts.failedUpdateLink'),
+        () => updateLinkMutation.mutateAsync({ body, linkId })
+      );
+    },
+    [runWithLoadingToast, t, updateLinkMutation]
   );
 
   const handleDeleteLink = useCallback(
-    (linkId: string) => {
+    async (linkId: string) => {
       deletingLinkIdsRef.current.add(linkId);
-      deleteLinkMutation.mutate({ id: linkId });
+
+      const isDeleted = await runWithLoadingToast(
+        t('articles.toasts.deletingLink'),
+        t('articles.toasts.failedDeleteLink'),
+        () => deleteLinkMutation.mutateAsync({ id: linkId })
+      );
+
+      if (!isDeleted) {
+        deletingLinkIdsRef.current.delete(linkId);
+      }
     },
-    [deleteLinkMutation]
+    [deleteLinkMutation, runWithLoadingToast, t]
   );
 
   const handleRefetchLink = useCallback(
-    (id: string) => refetchLinkMutation.mutate({ id }),
-    [refetchLinkMutation]
+    (id: string) => {
+      void runWithLoadingToast(
+        t('articles.toasts.reprocessing'),
+        t('articles.toasts.failedReprocessLink'),
+        () => refetchLinkMutation.mutateAsync({ id })
+      );
+    },
+    [refetchLinkMutation, runWithLoadingToast, t]
   );
 
   const links = infiniteLinksQuery.data;
@@ -384,7 +437,13 @@ function ArticlesPage() {
             setOpenFilterModal={setOpenFilterModal}
           />
 
-          {infiniteLinksQuery.isLoading && <ArticleListSkeleton />}
+          {infiniteLinksQuery.isRefetchError && (
+            <InlineLoadError
+              isRetrying={infiniteLinksQuery.isFetching}
+              message={t('articles.error.refreshFailed')}
+              onRetry={() => void infiniteLinksQuery.refetch()}
+            />
+          )}
 
           <div
             className={cn(
@@ -394,6 +453,23 @@ function ArticlesPage() {
           >
             {infiniteLinksQuery.isLoading ? (
               <ArticleListSkeleton />
+            ) : infiniteLinksQuery.isLoadingError ? (
+              <Card className="col-span-full" role="alert">
+                <CardHeader>
+                  <CardTitle>{t('articles.error.title')}</CardTitle>
+                </CardHeader>
+                <CardContent className="text-muted-foreground space-y-4 text-sm">
+                  <p>{t('articles.error.description')}</p>
+                  <Button
+                    className="min-h-10"
+                    onClick={() => void infiniteLinksQuery.refetch()}
+                    type="button"
+                    variant="outline"
+                  >
+                    {t('articles.error.retry')}
+                  </Button>
+                </CardContent>
+              </Card>
             ) : links && links.length > 0 ? (
               links.map((link) => (
                 <Link
@@ -425,9 +501,17 @@ function ArticlesPage() {
             )}
           </div>
 
+          {infiniteLinksQuery.isFetchNextPageError && (
+            <InlineLoadError
+              isRetrying={infiniteLinksQuery.isFetchingNextPage}
+              message={t('articles.error.loadMoreFailed')}
+              onRetry={() => void infiniteLinksQuery.fetchNextPage()}
+            />
+          )}
+
           <InfiniteScrollLoader
             articleCardView={articleCardView}
-            hasNextPage={infiniteLinksQuery.hasNextPage}
+            hasNextPage={infiniteLinksQuery.hasNextPage && !infiniteLinksQuery.isFetchNextPageError}
             isFetchingNextPage={infiniteLinksQuery.isFetchingNextPage}
             onLoadMore={infiniteLinksQuery.fetchNextPage}
           />

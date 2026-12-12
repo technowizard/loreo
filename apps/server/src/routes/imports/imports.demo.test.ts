@@ -66,6 +66,9 @@ function buildClient() {
 
   authAdapter.findById = async (id) => (id === TEST_USER.id ? TEST_USER : null);
 
+  authAdapter.findActiveSessionById = async (id) =>
+    id === TEST_USER.id ? { user: TEST_USER, sessionVersion: 0 } : null;
+
   const repos: Repos = {
     auth: authAdapter,
     highlights: createInMemoryHighlightsAdapter(),

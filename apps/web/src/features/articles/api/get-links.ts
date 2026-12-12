@@ -1,4 +1,5 @@
-import { infiniteQueryOptions, useInfiniteQuery } from '@tanstack/react-query';
+import { hashKey, infiniteQueryOptions, useInfiniteQuery } from '@tanstack/react-query';
+import { useState } from 'react';
 
 import { apiClient } from '@/lib/api-client';
 import type { QueryConfig } from '@/lib/react-query';
@@ -62,18 +63,29 @@ export const useGetLinks = ({ filters, queryConfig }: UseLinksOptions) => {
     }
   });
 
+  // Query errors clear on any successful refetch. Remember the failed page so that
+  // infinite scroll cannot request it again until the user retries.
+  const filterHash = hashKey(linkKeys.infinite(filters));
+  const [failedNextPageHash, setFailedNextPageHash] = useState<string | null>(null);
+
   return {
     data: infiniteQuery.data?.pages.flatMap((page) => page.result ?? []),
     error: infiniteQuery.error,
     fetchNextPage: async () => {
       try {
-        await infiniteQuery.fetchNextPage();
+        const result = await infiniteQuery.fetchNextPage();
+        setFailedNextPageHash(result.isFetchNextPageError ? filterHash : null);
       } catch {
         throw new Error('Failed to load more items');
       }
     },
     hasNextPage: infiniteQuery.hasNextPage,
+    isFetching: infiniteQuery.isFetching,
     isFetchingNextPage: infiniteQuery.isFetchingNextPage,
-    isLoading: infiniteQuery.isLoading
+    isFetchNextPageError: failedNextPageHash === filterHash,
+    isLoading: infiniteQuery.isLoading,
+    isLoadingError: infiniteQuery.isLoadingError,
+    isRefetchError: infiniteQuery.isRefetchError,
+    refetch: infiniteQuery.refetch
   };
 };

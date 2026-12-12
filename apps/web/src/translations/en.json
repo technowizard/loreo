@@ -167,6 +167,13 @@
     }
   },
   "articles": {
+    "error": {
+      "title": "Couldn't load your articles",
+      "description": "Check your connection and try again.",
+      "retry": "Try again",
+      "refreshFailed": "Couldn't refresh your articles. Showing the last loaded list.",
+      "loadMoreFailed": "Couldn't load more articles."
+    },
     "toasts": {
       "saving": "Saving...",
       "updating": "Updating...",
@@ -180,7 +187,10 @@
       "tagCreated": "Tag \"{{name}}\" created",
       "failedUpdateTags": "Failed to update tags",
       "tagsUpdated": "Tags updated",
-      "priorityUpdated": "Priority updated"
+      "priorityUpdated": "Priority updated",
+      "failedUpdateLink": "Couldn't update the link",
+      "failedDeleteLink": "Couldn't delete the link",
+      "failedReprocessLink": "Couldn't queue the link for reprocessing"
     },
     "toolbar": {
       "searchPlaceholder": "Search articles...",
