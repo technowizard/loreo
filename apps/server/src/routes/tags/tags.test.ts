@@ -70,19 +70,22 @@ function buildClient() {
   return {
     client,
     seedGroup: tagsAdapter.seedGroup,
-    seedTag: tagsAdapter.seedTag
+    seedTag: tagsAdapter.seedTag,
+    tagsRepo: tagsAdapter.repo
   };
 }
 
 let client: ReturnType<typeof buildClient>['client'];
 let seedGroup: ReturnType<typeof buildClient>['seedGroup'];
 let seedTag: ReturnType<typeof buildClient>['seedTag'];
+let tagsRepo: ReturnType<typeof buildClient>['tagsRepo'];
 
 beforeEach(() => {
   const built = buildClient();
   client = built.client;
   seedGroup = built.seedGroup;
   seedTag = built.seedTag;
+  tagsRepo = built.tagsRepo;
 });
 
 describe('tags routes', () => {
@@ -433,6 +436,130 @@ describe('tags routes', () => {
         const json = await response.json();
         expect(json.result.movedTags).toBe(2);
       }
+    });
+  });
+});
+
+describe('bulk tag batch limit', () => {
+  const OTHER_USER_ID = '00000000-0000-0000-0000-000000000002';
+  const headers = { Cookie: authCookie };
+  const batchOf = (size: number) => [
+    TAG_ID,
+    ...Array.from({ length: size - 1 }, (_, i) => `filler-${i}`)
+  ];
+  const seededTag = () => tagsRepo.findTagById(TAG_ID, TEST_USER.id);
+  const createForeignTag = () =>
+    tagsRepo.createTag({ groupId: GROUP_ID, name: 'Foreign', userId: OTHER_USER_ID });
+
+  describe('DELETE /api/tags/bulk', () => {
+    it('accepts 500 tag IDs', async () => {
+      const response = await client.tags.bulk.$delete(
+        { json: { tagIds: batchOf(500) } },
+        { headers }
+      );
+
+      expect(response.status).toBe(HttpStatus.OK);
+      expect(await response.json()).toMatchObject({ result: { deletedTags: 1 } });
+      expect(await seededTag()).toBeNull();
+    });
+
+    it('rejects 501 tag IDs without deleting anything', async () => {
+      const response = await client.tags.bulk.$delete(
+        { json: { tagIds: batchOf(501) } },
+        { headers }
+      );
+
+      expect(response.status).toBe(HttpStatus.UNPROCESSABLE_ENTITY);
+      expect(await seededTag()).not.toBeNull();
+    });
+
+    it('rejects a non-string tag ID without deleting anything', async () => {
+      const response = await client.tags.bulk.$delete(
+        // @ts-expect-error deliberately invalid element
+        { json: { tagIds: [TAG_ID, 1] } },
+        { headers }
+      );
+
+      expect(response.status).toBe(HttpStatus.UNPROCESSABLE_ENTITY);
+      expect(await seededTag()).not.toBeNull();
+    });
+
+    it('keeps rejecting an empty batch as a bad request', async () => {
+      const response = await client.tags.bulk.$delete({ json: { tagIds: [] } }, { headers });
+
+      expect(response.status).toBe(HttpStatus.BAD_REQUEST);
+    });
+
+    it("does not delete another user's tag", async () => {
+      const foreign = await createForeignTag();
+
+      const response = await client.tags.bulk.$delete(
+        { json: { tagIds: [foreign.id] } },
+        { headers }
+      );
+
+      expect(await response.json()).toMatchObject({ result: { deletedTags: 0 } });
+      expect(await tagsRepo.findTagById(foreign.id, OTHER_USER_ID)).not.toBeNull();
+    });
+  });
+
+  describe('POST /api/tags/move-batch', () => {
+    const move = (json: { toGroupId: string; fromGroupId?: string; tagIds?: string[] }) =>
+      client.tags['move-batch'].$post({ json }, { headers });
+
+    it('accepts 500 tag IDs', async () => {
+      const response = await move({ toGroupId: CATEGORY2_ID, tagIds: batchOf(500) });
+
+      expect(response.status).toBe(HttpStatus.OK);
+      expect(await response.json()).toMatchObject({ result: { movedTags: 1 } });
+      expect((await seededTag())?.groupId).toBe(CATEGORY2_ID);
+    });
+
+    it('rejects 501 tag IDs instead of falling back to the source group', async () => {
+      const response = await move({
+        fromGroupId: GROUP_ID,
+        toGroupId: CATEGORY2_ID,
+        tagIds: batchOf(501)
+      });
+
+      expect(response.status).toBe(HttpStatus.UNPROCESSABLE_ENTITY);
+      expect((await seededTag())?.groupId).toBe(GROUP_ID);
+    });
+
+    it('rejects a non-string tag ID without moving anything', async () => {
+      const response = await client.tags['move-batch'].$post(
+        // @ts-expect-error deliberately invalid element
+        { json: { toGroupId: CATEGORY2_ID, tagIds: [TAG_ID, 1] } },
+        { headers }
+      );
+
+      expect(response.status).toBe(HttpStatus.UNPROCESSABLE_ENTITY);
+      expect((await seededTag())?.groupId).toBe(GROUP_ID);
+    });
+
+    it.each([
+      ['omitted', undefined],
+      ['empty', [] as string[]]
+    ])('moves the whole source group when tagIds is %s', async (_label, tagIds) => {
+      const response = await move({ fromGroupId: GROUP_ID, toGroupId: CATEGORY2_ID, tagIds });
+
+      expect(response.status).toBe(HttpStatus.OK);
+      expect((await seededTag())?.groupId).toBe(CATEGORY2_ID);
+    });
+
+    it('rejects an empty batch without a source group', async () => {
+      const response = await move({ toGroupId: CATEGORY2_ID, tagIds: [] });
+
+      expect(response.status).toBe(HttpStatus.BAD_REQUEST);
+    });
+
+    it("does not move another user's tag", async () => {
+      const foreign = await createForeignTag();
+
+      const response = await move({ toGroupId: CATEGORY2_ID, tagIds: [foreign.id] });
+
+      expect(await response.json()).toMatchObject({ result: { movedTags: 0 } });
+      expect((await tagsRepo.findTagById(foreign.id, OTHER_USER_ID))?.groupId).toBe(GROUP_ID);
     });
   });
 });

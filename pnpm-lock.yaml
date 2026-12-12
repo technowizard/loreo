@@ -202,7 +202,7 @@ catalogs:
       specifier: ^4.1.2
       version: 4.1.12
     zod:
-      specifier: ^4.1.13
+      specifier: ^4.6.6
       version: 4.6.7
 
 importers:
