@@ -1,7 +1,7 @@
 import { getCookie } from 'hono/cookie';
 import { createMiddleware } from 'hono/factory';
 
-import { verifyToken } from '@/lib/jwt.js';
+import { readSessionVersionClaim, verifyToken } from '@/lib/jwt.js';
 import { HttpStatus } from '@/lib/response.js';
 
 export const currentUser = createMiddleware(async (c, next) => {
@@ -13,16 +13,21 @@ export const currentUser = createMiddleware(async (c, next) => {
 
   try {
     const payload = await verifyToken(token);
-    const userId = payload.sub as string;
+    const userId = payload.sub;
+    const sessionVersion = readSessionVersionClaim(payload);
 
-    if (!userId) {
+    if (typeof userId !== 'string' || !userId || sessionVersion === null) {
       return c.json({ message: 'Invalid token' }, HttpStatus.UNAUTHORIZED);
     }
 
     const { auth } = c.get('repos');
-    const user = await auth.findById(userId);
+    const session = await auth.findActiveSessionById(userId);
 
-    c.set('user', user);
+    if (!session || session.sessionVersion !== sessionVersion) {
+      return c.json({ message: 'Unauthorized' }, HttpStatus.UNAUTHORIZED);
+    }
+
+    c.set('user', session.user);
 
     await next();
   } catch (error) {

@@ -76,6 +76,11 @@ function buildClient() {
     if (id === ADMIN_USER.id) return ADMIN_USER;
     return null;
   };
+  authAdapter.findActiveSessionById = async (id) => {
+    if (id === TEST_USER.id) return { user: TEST_USER, sessionVersion: 0 };
+    if (id === ADMIN_USER.id) return { user: ADMIN_USER, sessionVersion: 0 };
+    return null;
+  };
 
   const repos: Repos = {
     auth: authAdapter,

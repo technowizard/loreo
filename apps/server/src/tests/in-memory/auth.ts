@@ -1,15 +1,28 @@
 import type { AuthRepository } from '@/repositories/auth.repository.js';
 
-import type { User } from '@/types/auth.js';
+import type { PublicUser, User, UserWithoutPassword } from '@/types/auth.js';
 
 export function createInMemoryAuthAdapter(): AuthRepository {
   const usersByEmail = new Map<string, User>();
   const usersById = new Map<string, User>();
   let createdOffset = 0;
 
-  function withoutPassword(user: User) {
-    const { passwordHash: _passwordHash, ...rest } = user;
+  function withoutPassword(user: User): UserWithoutPassword {
+    const { passwordHash: _passwordHash, sessionVersion: _sessionVersion, ...rest } = user;
     return rest;
+  }
+
+  function toPublicUser(user: User): PublicUser {
+    const {
+      passwordHash: _passwordHash,
+      sessionVersion: _sessionVersion,
+      role: _role,
+      deletedAt: _deletedAt,
+      createdAt: _createdAt,
+      updatedAt: _updatedAt,
+      ...publicUser
+    } = user;
+    return publicUser;
   }
 
   return {
@@ -26,6 +39,12 @@ export function createInMemoryAuthAdapter(): AuthRepository {
       const user = usersById.get(id);
       if (!user) return null;
       return withoutPassword(user);
+    },
+
+    findActiveSessionById: async (id) => {
+      const user = usersById.get(id);
+      if (!user || user.deletedAt) return null;
+      return { user: withoutPassword(user), sessionVersion: user.sessionVersion };
     },
 
     listUsers: async ({ limit = 50, offset = 0, status = 'active' } = {}) => {
@@ -52,20 +71,14 @@ export function createInMemoryAuthAdapter(): AuthRepository {
         name: data.name ?? null,
         avatar: data.avatar ?? null,
         settings: {},
+        sessionVersion: 0,
         deletedAt: null,
         createdAt: now,
         updatedAt: now
       };
       usersByEmail.set(user.email, user);
       usersById.set(user.id, user);
-      const {
-        passwordHash: _,
-        role: __,
-        deletedAt: ___,
-        createdAt: ____,
-        updatedAt: _____,
-        ...publicUser
-      } = user;
+      const publicUser = toPublicUser(user);
       return publicUser;
     },
 
@@ -83,20 +96,14 @@ export function createInMemoryAuthAdapter(): AuthRepository {
         name: data.name ?? null,
         avatar: data.avatar ?? null,
         settings: {},
+        sessionVersion: 0,
         deletedAt: null,
         createdAt: now,
         updatedAt: now
       };
       usersByEmail.set(user.email, user);
       usersById.set(user.id, user);
-      const {
-        passwordHash: _,
-        role: __,
-        deletedAt: ___,
-        createdAt: ____,
-        updatedAt: _____,
-        ...publicUser
-      } = user;
+      const publicUser = toPublicUser(user);
       return { ...publicUser, role: user.role };
     },
 
@@ -122,15 +129,7 @@ export function createInMemoryAuthAdapter(): AuthRepository {
       usersByEmail.delete(user.email);
       usersByEmail.set(updated.email, updated);
 
-      const {
-        passwordHash: _,
-        role: __,
-        deletedAt: ___,
-        createdAt: ____,
-        updatedAt: _____,
-        ...publicUser
-      } = updated;
-      return publicUser;
+      return toPublicUser(updated);
     },
     updateUserForAdmin: async (id, updates) => {
       const user = usersById.get(id);
@@ -147,19 +146,16 @@ export function createInMemoryAuthAdapter(): AuthRepository {
       const user = usersById.get(id);
       if (!user) return null;
 
-      const updated = { ...user, passwordHash, updatedAt: new Date().toISOString() };
+      const updated = {
+        ...user,
+        passwordHash,
+        sessionVersion: user.sessionVersion + 1,
+        updatedAt: new Date().toISOString()
+      };
       usersById.set(id, updated);
       usersByEmail.set(updated.email, updated);
 
-      const {
-        passwordHash: _,
-        role: __,
-        deletedAt: ___,
-        createdAt: ____,
-        updatedAt: _____,
-        ...publicUser
-      } = updated;
-      return publicUser;
+      return { user: toPublicUser(updated), sessionVersion: updated.sessionVersion };
     },
     updateDeletedAt: async (id, deletedAt) => {
       const user = usersById.get(id);

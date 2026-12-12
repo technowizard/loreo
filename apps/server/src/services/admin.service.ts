@@ -82,7 +82,10 @@ export class AdminService {
     }
 
     const passwordHash = await passwordManager.hash(newPassword);
-    return await this.repo.updatePassword(userId, passwordHash);
+    const updated = await this.repo.updatePassword(userId, passwordHash);
+
+    // The new session version stays internal: an admin reset issues no token for the target user.
+    return updated?.user ?? null;
   }
 
   async softDeleteUser(userId: string) {

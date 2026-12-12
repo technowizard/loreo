@@ -64,7 +64,7 @@ const TEST_USER: UserWithoutPassword = {
   updatedAt: NOW.toISOString()
 };
 const OTHER_USER_ID = '00000000-0000-0000-0000-000000000002';
-const authCookie = `token=${await generateToken(TEST_USER.id, TEST_USER.email)}`;
+const authCookie = `token=${await generateToken(TEST_USER.id, TEST_USER.email, 0)}`;
 
 function subscriptionFixture(overrides: Partial<FeedSubscriptionData> = {}): FeedSubscriptionData {
   return {
@@ -250,6 +250,8 @@ function buildClient() {
   const tagLinkRelations = new Map<string, Tag[]>();
   const auth = createInMemoryAuthAdapter();
   auth.findById = async (id) => (id === TEST_USER.id ? TEST_USER : null);
+  auth.findActiveSessionById = async (id) =>
+    id === TEST_USER.id ? { user: TEST_USER, sessionVersion: 0 } : null;
   const feedRepos = buildFeedRepos();
 
   const repos: Repos = {

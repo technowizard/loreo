@@ -33,7 +33,7 @@ const GROUP_ID = '00000000-0000-0000-0000-000000000010';
 const CATEGORY2_ID = '00000000-0000-0000-0000-000000000011';
 const TAG_ID = '00000000-0000-0000-0000-000000000020';
 
-const authCookie = `token=${await generateToken(TEST_USER.id, TEST_USER.email)}`;
+const authCookie = `token=${await generateToken(TEST_USER.id, TEST_USER.email, 0)}`;
 
 function buildClient() {
   const tagsAdapter = createInMemoryTagsAdapter();
@@ -41,6 +41,9 @@ function buildClient() {
   const importSessionsAdapter = createInMemoryImportSessionsAdapter();
 
   authAdapter.findById = async (id) => (id === TEST_USER.id ? TEST_USER : null);
+
+  authAdapter.findActiveSessionById = async (id) =>
+    id === TEST_USER.id ? { user: TEST_USER, sessionVersion: 0 } : null;
 
   // Pre-seed the two categories and one tag that most tests rely on.
   tagsAdapter.seedGroup(GROUP_ID, 'Tech', '#10B981', 'Engineering topics');
