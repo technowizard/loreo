@@ -43,7 +43,7 @@ function extractTokenCookie(response: Response): string {
 
 function buildClient() {
   const repos = createInMemoryRepos();
-  return testClient(
+  const client = testClient(
     createTestApp(router, (app) => {
       app.use('*', async (c, next) => {
         c.set('repos', repos);
@@ -51,12 +51,15 @@ function buildClient() {
       });
     })
   );
+
+  return { client, repos };
 }
 
-let client: ReturnType<typeof buildClient>;
+let client: ReturnType<typeof buildClient>['client'];
+let repos: ReturnType<typeof buildClient>['repos'];
 
 beforeEach(() => {
-  client = buildClient();
+  ({ client, repos } = buildClient());
 });
 
 describe('auth routes', () => {
@@ -200,6 +203,79 @@ describe('auth routes', () => {
         expect(json.result.email).toBe(TEST_EMAIL);
         expect(json.result.role).toBe('admin');
         expect(extractTokenCookie(response)).not.toBe('');
+      }
+    });
+  });
+
+  describe('POST /api/auth/login for soft-deleted accounts', () => {
+    async function registerAndDelete(email: string) {
+      const response = await client.auth.register.$post({
+        json: { email, password: TEST_PASSWORD, confirmPassword: TEST_PASSWORD }
+      });
+      const json = await response.json();
+      const id = 'result' in json && json.result ? json.result.id : '';
+      await repos.auth.updateDeletedAt(id, new Date().toISOString());
+
+      return id;
+    }
+
+    async function invalidCredentialsBody() {
+      const response = await client.auth.login.$post({
+        json: { email: 'nobody@example.com', password: TEST_PASSWORD }
+      });
+      expect(response.status).toBe(HttpStatus.UNAUTHORIZED);
+      return response.json();
+    }
+
+    it('rejects the correct password with the generic credential error and no session', async () => {
+      await registerAndDelete(TEST_EMAIL);
+
+      const response = await client.auth.login.$post({
+        json: { email: TEST_EMAIL, password: TEST_PASSWORD }
+      });
+      const body = await response.json();
+
+      expect(response.status).toBe(HttpStatus.UNAUTHORIZED);
+      expect(body).toEqual(await invalidCredentialsBody());
+      expect(body).not.toHaveProperty('result');
+      expect(response.headers.get('set-cookie')).toBeNull();
+    });
+
+    it('rejects a wrong password with the same generic credential error', async () => {
+      await registerAndDelete(TEST_EMAIL);
+
+      const response = await client.auth.login.$post({
+        json: { email: TEST_EMAIL, password: 'wrongpassword' }
+      });
+
+      expect(response.status).toBe(HttpStatus.UNAUTHORIZED);
+      expect(await response.json()).toEqual(await invalidCredentialsBody());
+      expect(response.headers.get('set-cookie')).toBeNull();
+    });
+
+    it('allows login again after the account is restored', async () => {
+      const id = await registerAndDelete(TEST_EMAIL);
+      await repos.auth.updateDeletedAt(id, null);
+
+      const response = await client.auth.login.$post({
+        json: { email: TEST_EMAIL, password: TEST_PASSWORD }
+      });
+
+      expect(response.status).toBe(HttpStatus.OK);
+      expect(extractTokenCookie(response)).not.toBe('');
+    });
+
+    it('keeps the deleted account email reserved for registration', async () => {
+      await registerAndDelete(TEST_EMAIL);
+
+      const response = await client.auth.register.$post({
+        json: { email: TEST_EMAIL, password: TEST_PASSWORD, confirmPassword: TEST_PASSWORD }
+      });
+
+      expect(response.status).toBe(HttpStatus.BAD_REQUEST);
+      if (response.status === HttpStatus.BAD_REQUEST) {
+        const json = await response.json();
+        expect(json.message).toBe('User already exists');
       }
     });
   });

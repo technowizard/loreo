@@ -96,7 +96,9 @@ export const login: AppRouteHandler<LoginRoute> = async (c) => {
 
   const user = await auth.findByEmail(email);
 
-  if (!user) {
+  // findByEmail includes soft-deleted users so registration keeps their email reserved;
+  // a deleted account must still fail login like an unknown one.
+  if (!user || user.deletedAt) {
     const response = errorResponse('Invalid email or password', HttpStatus.UNAUTHORIZED);
     return c.json(response, response.status);
   }
