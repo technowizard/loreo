@@ -154,8 +154,8 @@ export const changePassword = createRoute({
     body: jsonContentRequired(
       z.object({
         currentPassword: z.string(),
-        newPassword: z.string(),
-        confirmNewPassword: z.string()
+        newPassword: z.string().min(8),
+        confirmNewPassword: z.string().min(8)
       }),
       'Change password'
     )

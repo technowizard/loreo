@@ -6,6 +6,7 @@ export type User = {
   avatar: string | null;
   role: string;
   settings: Record<string, unknown>;
+  sessionVersion: number;
   deletedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -22,10 +23,14 @@ export type CreateUser = {
 
 export type PublicUser = Omit<
   User,
-  'passwordHash' | 'role' | 'deletedAt' | 'createdAt' | 'updatedAt'
+  'passwordHash' | 'sessionVersion' | 'role' | 'deletedAt' | 'createdAt' | 'updatedAt'
 >;
 export type PublicUserWithSettings = PublicUser & { settings: Record<string, unknown> };
 export type PublicUserWithRole = PublicUser & { role: string };
 
-export type UserWithoutPassword = Omit<User, 'passwordHash'>;
+export type UserWithoutPassword = Omit<User, 'passwordHash' | 'sessionVersion'>;
 export type UserIdentity = Pick<User, 'id'>;
+
+// Revocation state stays beside the user, never inside request context or responses.
+export type UserSession = { user: UserWithoutPassword; sessionVersion: number };
+export type PasswordUpdateResult = { user: PublicUser; sessionVersion: number };

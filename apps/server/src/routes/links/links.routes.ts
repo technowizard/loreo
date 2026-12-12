@@ -214,13 +214,15 @@ export const updateLinkTags = createRoute({
     params: z.object({ id: z.string() }),
     body: jsonContentRequired(
       z.object({
-        tags: z.array(
-          z.object({
-            id: z.string(),
-            name: z.string(),
-            groupId: z.string()
-          })
-        )
+        tags: z
+          .array(
+            z.object({
+              id: z.string(),
+              name: z.string(),
+              groupId: z.string()
+            })
+          )
+          .max(500)
       }),
       'Replace all tags on link'
     )

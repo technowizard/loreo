@@ -21,7 +21,7 @@ enqueueFeedPoll.on('waiting', (job: Job<FeedPollJobData>) => {
 });
 
 enqueueFeedPoll.on('error', (error: Error) => {
-  logger.error(`[Queue] Feed poll queue error: ${JSON.stringify(error)}`);
+  logger.error({ err: error }, '[Queue] Feed poll queue error');
 });
 
 export async function enqueueFeedPollJob(data: FeedPollJobData): Promise<Job<FeedPollJobData>> {

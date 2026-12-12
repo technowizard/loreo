@@ -17,8 +17,10 @@ export function makeTestUser(overrides: Partial<UserWithoutPassword> = {}): User
   };
 }
 
+// Freshly seeded fixture users sit at session version 0; revocation tests pass their real version.
 export async function authCookieFor(
-  user: Pick<UserWithoutPassword, 'id' | 'email'>
+  user: Pick<UserWithoutPassword, 'id' | 'email'>,
+  sessionVersion = 0
 ): Promise<string> {
-  return `token=${await generateToken(user.id, user.email)}`;
+  return `token=${await generateToken(user.id, user.email, sessionVersion)}`;
 }
