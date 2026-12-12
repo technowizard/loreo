@@ -256,6 +256,8 @@ docker compose --env-file .env.prod -f docker-compose.prod.yml up -d
 
 Database migrations run automatically when the server container starts. The server's `docker-entrypoint.sh` applies any pending migrations before starting the API.
 
+The server now runs as the unprivileged `node` user (UID 1000). On the first start after upgrading, the entrypoint changes ownership of the storage directory to that user; with a large library this start takes longer once. Bind-mounted storage directories on the host become owned by UID 1000.
+
 Migrations `0004_feed_item_pagination_query_shapes` and `0005_feed_owner_constraints` use standard index creation. Migration 0004 builds two `feed_items` indexes; migration 0005 builds ownership indexes on `feed_subscriptions` and `links` before adding same-owner constraints. These operations scan the affected tables and block writes while each index is created. On a large article library or RSS collection, startup downtime may be longer than a brief restart.
 
 Before applying migration 0005 on a populated installation:
