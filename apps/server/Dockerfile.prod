@@ -30,7 +30,9 @@ COPY --from=builder /app/apps/server/src/db/migrations ./migrations
 COPY --from=builder /app/apps/server/docker-entrypoint.sh ./docker-entrypoint.sh
 
 RUN chmod +x docker-entrypoint.sh
+RUN mkdir -p /app/data/storage && chown -R node:node /app/data
 
 ENV NODE_ENV=production
 
+# No USER: the entrypoint starts as root to repair volume ownership, then drops to node.
 ENTRYPOINT ["./docker-entrypoint.sh"]
