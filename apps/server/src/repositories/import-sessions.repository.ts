@@ -106,6 +106,25 @@ export interface ImportSessionsRepository {
   ): Promise<ImportSessionData | null>;
 }
 
+export interface ExtractionReconciliation {
+  completed: number;
+  failed: number;
+  pending: number;
+  processing: number;
+}
+
+/**
+ * Replay-safe import bookkeeping. Kept apart from ImportSessionsRepository so existing fakes that
+ * satisfy that interface stay valid; the Drizzle and in-memory adapters implement both.
+ */
+export interface ImportSessionReplayRepository {
+  /**
+   * Recomputes the session's extraction counters and progress from its links' persisted states,
+   * so replaying the same follow-up never inflates them. Returns null when the session is not the user's.
+   */
+  reconcileExtractionCounts(id: string, userId: string): Promise<ExtractionReconciliation | null>;
+}
+
 const sessionColumns = {
   id: importSessionsTable.id,
   userId: importSessionsTable.userId,
@@ -127,7 +146,9 @@ const sessionColumns = {
   updatedAt: importSessionsTable.updatedAt
 };
 
-export function createDrizzleImportSessionsAdapter(db: DrizzleClient): ImportSessionsRepository {
+export function createDrizzleImportSessionsAdapter(
+  db: DrizzleClient
+): ImportSessionsRepository & ImportSessionReplayRepository {
   async function findById(id: string, userId: string): Promise<ImportSessionData | null> {
     const [row] = await db
       .select(sessionColumns)
@@ -173,9 +194,51 @@ export function createDrizzleImportSessionsAdapter(db: DrizzleClient): ImportSes
     return (row as ImportSessionData) ?? null;
   }
 
+  async function reconcileExtractionCounts(
+    id: string,
+    userId: string
+  ): Promise<ExtractionReconciliation | null> {
+    const countWhere = (status: LinkWithStatus['processingStatus']) =>
+      sqlFn<number>`count(*) filter (where ${linksTable.processingStatus} = ${status})`.mapWith(
+        Number
+      );
+
+    const [counts] = await db
+      .select({
+        completed: countWhere('completed'),
+        failed: countWhere('failed'),
+        pending: countWhere('pending'),
+        processing: countWhere('processing')
+      })
+      .from(linksTable)
+      .where(and(eq(linksTable.importSessionId, id), eq(linksTable.userId, userId)));
+
+    const reconciliation: ExtractionReconciliation = {
+      completed: counts?.completed ?? 0,
+      failed: counts?.failed ?? 0,
+      pending: counts?.pending ?? 0,
+      processing: counts?.processing ?? 0
+    };
+    const processed = reconciliation.completed + reconciliation.failed;
+
+    const [row] = await db
+      .update(importSessionsTable)
+      .set({
+        extractionCompleted: reconciliation.completed,
+        extractionFailed: reconciliation.failed,
+        extractionProgress: sqlFn`case when ${importSessionsTable.importedCount} > 0 then round(${processed}::numeric * 100 / ${importSessionsTable.importedCount})::int else 0 end`,
+        updatedAt: new Date()
+      })
+      .where(and(eq(importSessionsTable.id, id), eq(importSessionsTable.userId, userId)))
+      .returning({ id: importSessionsTable.id });
+
+    return row ? reconciliation : null;
+  }
+
   return {
     findById,
     incrementExtractionCounts,
+    reconcileExtractionCounts,
 
     async findByIdOrThrow(id, userId) {
       const session = await findById(id, userId);

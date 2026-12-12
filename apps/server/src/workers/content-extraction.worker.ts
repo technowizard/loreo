@@ -2,7 +2,7 @@ import type { Job, JobProgress } from 'bullmq';
 import { parseHTML } from 'linkedom';
 
 import type { ContentExtractionJobData } from '@/queues/content-extraction.queue.js';
-import { enqueueContentExtraction } from '@/queues/content-extraction.queue.js';
+import { enqueueImportedLinkExtraction } from '@/queues/content-extraction.queue.js';
 
 import { db } from '@/db/index.js';
 
@@ -23,6 +23,8 @@ import {
   resolveArticleHref
 } from '@/services/markdown.service.js';
 import { storageService } from '@/services/storage.service.js';
+
+import type { LinkData } from '@/types/links.js';
 
 const links = createDrizzleLinksAdapter(db);
 const importSessions = createDrizzleImportSessionsAdapter(db);
@@ -67,27 +69,57 @@ function abortPromise(signal: AbortSignal): Promise<never> {
   return p;
 }
 
-async function enqueueNextPendingLink(importSessionId: string, userId: string): Promise<void> {
-  const pendingLinks = await importSessions.findPendingLinksInSession(importSessionId, userId, 1);
+// BullMQ increments attemptsMade only after the processor settles, so the attempt running now is
+// the last one when attemptsMade + 1 reaches the configured attempts (see Job.shouldRetryJob).
+function isFinalAttempt(job: Job<ContentExtractionJobData>): boolean {
+  return job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
+}
 
-  if (pendingLinks.length > 0) {
-    const nextLink = pendingLinks[0];
-    await enqueueContentExtraction.add('process', {
-      linkId: nextLink?.id,
-      url: nextLink?.url,
+// A processing row is this job's own only when it carries the exact claim time this job recorded
+// before claiming. Anything else belongs to another job (for example a refetch) and is left alone.
+function isOwnClaim(link: LinkData, job: Job<ContentExtractionJobData>): boolean {
+  const { claimedAt } = job.data;
+  if (!claimedAt || !link.processingStartedAt) return false;
+
+  return link.processingStartedAt.getTime() === new Date(claimedAt).getTime();
+}
+
+/**
+ * Import follow-up for a link that reached a terminal state. Safe to replay: counters are
+ * recomputed from persisted link states and the next link is enqueued with lifecycle dedup.
+ */
+async function advanceImportSession(importSessionId: string, userId: string): Promise<void> {
+  const reconciliation = await importSessions.reconcileExtractionCounts(importSessionId, userId);
+
+  if (!reconciliation) {
+    logger.warn(`Import session ${importSessionId} not found, skipping extraction follow-up`);
+    return;
+  }
+
+  const [nextLink] = await importSessions.findPendingLinksInSession(importSessionId, userId, 1);
+
+  if (nextLink) {
+    await enqueueImportedLinkExtraction('process', {
+      linkId: nextLink.id,
+      url: nextLink.url,
       user: { id: userId },
       importSessionId
     });
-    logger.info(
-      `Enqueued next pending link ${nextLink?.id} from import session ${importSessionId}`
-    );
-  } else {
-    // no more pending links, update session extraction status to completed
-    await importSessions.updateExtractionStatus(importSessionId, userId, {
-      extractionStatus: 'completed'
-    });
-    logger.info(`No more pending links in import session ${importSessionId}, marked as completed`);
+    logger.info(`Enqueued next pending link ${nextLink.id} from import session ${importSessionId}`);
+    return;
   }
+
+  if (reconciliation.processing > 0) {
+    logger.info(
+      `Import session ${importSessionId} has ${reconciliation.processing} link(s) still processing`
+    );
+    return;
+  }
+
+  await importSessions.updateExtractionStatus(importSessionId, userId, {
+    extractionStatus: 'completed'
+  });
+  logger.info(`No more pending links in import session ${importSessionId}, marked as completed`);
 }
 
 async function contentExtractionJob(job: Job<ContentExtractionJobData>): Promise<{
@@ -127,7 +159,11 @@ async function contentExtractionJob(job: Job<ContentExtractionJobData>): Promise
     const startedAtMs = currentDoc.processingStartedAt?.getTime();
     const isStale = !startedAtMs || Date.now() - startedAtMs >= jobTimeoutMs;
 
-    if (isStale) {
+    if (isOwnClaim(currentDoc, job)) {
+      // an earlier attempt of this job committed its claim and then failed; the claim below replaces it
+      logger.info(`Job ${job.id} is recovering its own processing claim on link ${linkId}`);
+      currentDoc = { ...currentDoc, processingStatus: 'pending' };
+    } else if (isStale) {
       await links.update(linkId, user.id, {
         processingStartedAt: null,
         processingStatus: 'pending'
@@ -142,20 +178,34 @@ async function contentExtractionJob(job: Job<ContentExtractionJobData>): Promise
 
   if (currentDoc.processingStatus !== 'pending') {
     clearTimeout(jobTimeout);
-    logger.warn(`Link with id ${linkId} is not pending`);
+
+    const isTerminal =
+      currentDoc.processingStatus === 'completed' || currentDoc.processingStatus === 'failed';
+
+    if (job.data.importSessionId && isTerminal) {
+      // a previous attempt stored the outcome but its import follow-up failed: retry only the follow-up
+      logger.info(`Link ${linkId} is already ${currentDoc.processingStatus}, retrying follow-up`);
+      await advanceImportSession(job.data.importSessionId, user.id);
+    } else {
+      logger.warn(`Link with id ${linkId} is not pending`);
+    }
 
     return { articleTitle: currentDoc.title as string, status: 'skipped' };
   }
 
+  // the same instant goes on the job and on the row, so a retry can recognise its own claim
+  const claimedAt = new Date();
+
   try {
+    await job.updateData({ ...job.data, claimedAt: claimedAt.toISOString() });
     await links.update(linkId, user.id, {
-      processingStartedAt: new Date(),
+      processingStartedAt: claimedAt,
       processingStatus: 'processing'
     });
   } catch (error: unknown) {
     clearTimeout(jobTimeout);
     logger.error(
-      `[${workerName}] FATAL: Job ${job.id} could not update document ${linkId} to 'processing' status. Aborting. ${error}`
+      `[${workerName}] FATAL: Job ${job.id} could not claim document ${linkId} with 'processing' status. Aborting. ${error}`
     );
 
     throw error;
@@ -163,6 +213,12 @@ async function contentExtractionJob(job: Job<ContentExtractionJobData>): Promise
 
   let imagesProcessed = 0;
   let imagesFailed = 0;
+  let result: {
+    articleTitle?: string;
+    imagesFailed: number;
+    imagesProcessed: number;
+    status: string;
+  };
 
   try {
     await job.updateProgress(5);
@@ -304,19 +360,9 @@ async function contentExtractionJob(job: Job<ContentExtractionJobData>): Promise
 
       await links.update(linkId, user.id, updatePayload);
 
-      await job.updateProgress(100);
-
       logger.info('Article processing completed successfully');
 
-      // update extraction counts if part of import session
-      if (job.data.importSessionId) {
-        await importSessions.incrementExtractionCounts(job.data.importSessionId, user.id, {
-          completed: 1
-        });
-        await enqueueNextPendingLink(job.data.importSessionId, user.id);
-      }
-
-      return {
+      result = {
         articleTitle: metadata.title,
         imagesFailed,
         imagesProcessed,
@@ -336,17 +382,8 @@ async function contentExtractionJob(job: Job<ContentExtractionJobData>): Promise
       };
 
       await links.update(linkId, user.id, updatePayload);
-      await job.updateProgress(100);
 
-      // update extraction counts if part of import session
-      if (job.data.importSessionId) {
-        await importSessions.incrementExtractionCounts(job.data.importSessionId, user.id, {
-          completed: 1
-        });
-        await enqueueNextPendingLink(job.data.importSessionId, user.id);
-      }
-
-      return {
+      result = {
         articleTitle: metadata.title,
         imagesFailed,
         imagesProcessed,
@@ -355,31 +392,29 @@ async function contentExtractionJob(job: Job<ContentExtractionJobData>): Promise
     } else {
       logger.warn('Article processing completed with no content');
 
-      await links.update(linkId, user.id, {
-        errorMessage: 'No content extracted from the article',
-        processingStartedAt: null,
-        processingStatus: 'failed'
-      });
-
       throw new Error('No content extracted from the article');
     }
   } catch (error: unknown) {
-    logger.error(`[${workerName}] FATAL: Could not process article job ${job.id}. Error: ${error}`);
+    const finalAttempt = isFinalAttempt(job);
+
+    logger.error(
+      `[${workerName}] FATAL: Could not process article job ${job.id} (attempt ${job.attemptsMade + 1} of ${job.opts.attempts ?? 1}). Error: ${error}`
+    );
 
     try {
-      await links.update(linkId, user.id, {
-        content: 'No content extracted from the article',
-        errorMessage: "Content couldn't be extracted. Link may be broken",
-        processingStartedAt: null,
-        processingStatus: 'failed'
-      });
-
-      // update extraction failed count if part of import session
-      if (job.data.importSessionId) {
-        await importSessions.incrementExtractionCounts(job.data.importSessionId, user.id, {
-          failed: 1
+      if (finalAttempt) {
+        await links.update(linkId, user.id, {
+          content: 'No content extracted from the article',
+          errorMessage: "Content couldn't be extracted. Link may be broken",
+          processingStartedAt: null,
+          processingStatus: 'failed'
         });
-        await enqueueNextPendingLink(job.data.importSessionId, user.id);
+      } else {
+        // release the claim and keep existing content so the next attempt does real work
+        await links.update(linkId, user.id, {
+          processingStartedAt: null,
+          processingStatus: 'pending'
+        });
       }
     } catch (updateError: unknown) {
       logger.error(
@@ -389,10 +424,29 @@ async function contentExtractionJob(job: Job<ContentExtractionJobData>): Promise
       throw new Error('Failed to update database for failed job');
     }
 
+    if (finalAttempt && job.data.importSessionId) {
+      try {
+        await advanceImportSession(job.data.importSessionId, user.id);
+      } catch (followUpError: unknown) {
+        logger.error(
+          `[${workerName}] Could not advance import session ${job.data.importSessionId} after final failure of job ${job.id}: ${followUpError}`
+        );
+      }
+    }
+
     throw error;
   } finally {
     clearTimeout(jobTimeout);
   }
+
+  // content is persisted: from here on a failure retries the follow-up, never the extraction
+  await job.updateProgress(100);
+
+  if (job.data.importSessionId) {
+    await advanceImportSession(job.data.importSessionId, user.id);
+  }
+
+  return result;
 }
 
 const contentExtractionWorker = createWorker('content-extraction', contentExtractionJob, {

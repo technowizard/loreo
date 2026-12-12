@@ -1,11 +1,12 @@
 import type {
   ImportSessionData,
+  ImportSessionReplayRepository,
   ImportSessionsRepository,
   LinkWithStatus
 } from '@/repositories/import-sessions.repository.js';
 
 export function createInMemoryImportSessionsAdapter(): {
-  repo: ImportSessionsRepository;
+  repo: ImportSessionsRepository & ImportSessionReplayRepository;
   seedSession: (
     id: string,
     userId: string,
@@ -45,7 +46,7 @@ export function createInMemoryImportSessionsAdapter(): {
     return session;
   }
 
-  const repo: ImportSessionsRepository = {
+  const repo: ImportSessionsRepository & ImportSessionReplayRepository = {
     create: async (data) => {
       const session: ImportSessionData = {
         ...data,
@@ -134,6 +135,30 @@ export function createInMemoryImportSessionsAdapter(): {
       };
       store.set(id, updated);
       return updated;
+    },
+
+    reconcileExtractionCounts: async (id, userId) => {
+      const existing = store.get(id);
+      if (!existing || existing.userId !== userId) return null;
+      const links = linksBySession.get(id) ?? [];
+      const countOf = (status: LinkWithStatus['processingStatus']) =>
+        links.filter((l) => l.processingStatus === status).length;
+      const reconciliation = {
+        completed: countOf('completed'),
+        failed: countOf('failed'),
+        pending: countOf('pending'),
+        processing: countOf('processing')
+      };
+      const processed = reconciliation.completed + reconciliation.failed;
+      store.set(id, {
+        ...existing,
+        extractionCompleted: reconciliation.completed,
+        extractionFailed: reconciliation.failed,
+        extractionProgress:
+          existing.importedCount > 0 ? Math.round((processed / existing.importedCount) * 100) : 0,
+        updatedAt: new Date()
+      });
+      return reconciliation;
     },
 
     findLinksBySession: async (sessionId, _userId, _options) => {
